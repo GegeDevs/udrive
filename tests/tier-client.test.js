@@ -21,23 +21,13 @@ test('Master Tier 1 dapat semua izin', () => {
   expect(hasPageAccess('admin')).toBe(true);
 });
 
-test('Master Tier 2 tidak melihat fitur global (API Key, Log, Keep-Alive, Database)', () => {
+test('Master Tier 2 = Tier 1 dari sisi izin (akses semua fitur)', () => {
   setCurrentUser({ id: 2, username: 't2', role: 'master', parent_id: 1, permissions: ALL });
   expect(isTier2()).toBe(true);
-  expect(hasPermission('admin:manage_api')).toBe(false);
-  expect(hasPermission('admin:view_activity')).toBe(false);
-  expect(hasPermission('admin:view_logs')).toBe(false);
-  expect(hasPermission('settings:keepalive')).toBe(false);
-  expect(hasPermission('settings:database')).toBe(false);
-});
-
-test('Master Tier 2 tetap dapat fitur biasa', () => {
-  setCurrentUser({ id: 2, username: 't2', role: 'master', parent_id: 1, permissions: ALL });
-  expect(hasPermission('drive:view')).toBe(true);
-  expect(hasPermission('admin:view_users')).toBe(true);
-  expect(hasPermission('admin:view_api_docs')).toBe(true);
+  for (const p of ALL) expect(hasPermission(p)).toBe(true);
   expect(hasPageAccess('drive')).toBe(true);
   expect(hasPageAccess('settings')).toBe(true);
+  expect(hasPageAccess('admin')).toBe(true);
   expect(hasPageAccess('share')).toBe(true);
 });
 

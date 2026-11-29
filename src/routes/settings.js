@@ -19,9 +19,7 @@ settings.get('/', async (c) => {
   const db = c.get("db");
   const { results } = await db.prepare("SELECT key, value FROM settings WHERE key NOT LIKE '%:%'").all();
   const obj = {};
-  // Tier 2 tidak boleh membaca kunci rahasia (secret Google/Turnstile)
-  const hidden = user?.parent_id != null ? ['google_client_secret', 'turnstile_secret_key'] : [];
-  for (const row of results) if (!hidden.includes(row.key)) obj[row.key] = row.value;
+  for (const row of results) obj[row.key] = row.value;
   const mine = await getSharedFolderId(db, user);
   if (mine) obj.shared_folder_id = mine;
   // Tier 2 independen: kunci legacy milik Tier 1 tidak boleh ikut terbaca
@@ -35,15 +33,7 @@ settings.put('/', async (c) => {
   if (err) return err;
 
   const db = c.get("db");
-  let body = await c.req.json();
-  // Tier 2 hanya boleh mengubah pengaturan yang tidak menyangkut seluruh aplikasi
-  if (user?.parent_id != null) {
-    const SAFE = ['shared_folder_id', 'theme', 'timezone', 'time_format'];
-    body = Object.fromEntries(Object.entries(body).filter(([k]) => SAFE.includes(k)));
-    if (Object.keys(body).length === 0) {
-      return c.json({ error: 'Only shared folder and display settings can be changed by Tier 2' }, 403);
-    }
-  }
+  const body = await c.req.json();
   const ownerKey = key => key === 'shared_folder_id' ? `${key}:${driveOwnerId(user)}` : key;
   for (const [key, value] of Object.entries(body)) {
     await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind(ownerKey(key), String(value)).run();

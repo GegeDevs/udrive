@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { requireAuth, requireMaster } from '../middleware/auth.js';
+import { requireAuth, requireAnyMaster } from '../middleware/auth.js';
 
 const logs = new Hono();
 
@@ -7,7 +7,7 @@ logs.get('/', async (c) => {
   const user = c.get('user');
   let err = requireAuth(c, user);
   if (err) return err;
-  err = requireMaster(c, user);
+  err = requireAnyMaster(c, user);
   if (err) return err;
 
   const db = c.get('db');
@@ -36,7 +36,7 @@ logs.delete('/', async (c) => {
   const user = c.get('user');
   let err = requireAuth(c, user);
   if (err) return err;
-  err = requireMaster(c, user);
+  err = requireAnyMaster(c, user);
   if (err) return err;
 
   const db = c.get('db');

@@ -149,15 +149,17 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(r.status).toBe(400);
   expect(String(r.data?.error)).toContain('Shared folder');
 
-  // 9. Tier 2 tidak boleh mengubah konfigurasi global / membaca secret
-  r = await req('PUT', '/api/settings', { cookie: c2, body: { google_client_secret: 'leaked' } });
-  expect(r.status).toBe(403);
+  // 9. Tier 2 = Tier 1 dari sisi izin: boleh baca/ubah semua pengaturan
+  r = await req('PUT', '/api/settings', { cookie: c2, body: { google_client_secret: 't2-secret' } });
+  expect(r.status).toBe(200);
   r = await req('PUT', '/api/settings', { cookie: c2, body: { theme: 'dark' } });
   expect(r.status).toBe(200);
   const t2Settings = (await req('GET', '/api/settings', { cookie: c2 })).data;
-  expect(t2Settings.google_client_secret).toBeUndefined();
-  expect(t2Settings.turnstile_secret_key).toBeUndefined();
+  expect(t2Settings.google_client_secret).toBe('t2-secret');
   expect(t2Settings.theme).toBe('dark');
+  // ...tapi folder share tetap per pemilik: Tier 2 memakai folder miliknya
+  // (sudah tertulis oleh PUT di langkah 8, meski validasi Drive menolak 400)
+  expect(t2Settings.shared_folder_id).toBe('FOLDER_TIER2');
 
   // 10. Share (file share + share link) ikut database drive miliknya
   const acc1Id = t1AccountId;
@@ -187,9 +189,11 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(await shareIds(c1, '/api/share-links')).toEqual(['link-t1', 'link-t2']);
   expect(await shareIds(c2, '/api/share-links')).toEqual(['link-t2']);
 
-  // 11. Tier 2 tidak punya akses log global
-  expect((await req('GET', '/api/activity', { cookie: c2 })).status).toBe(403);
-  expect((await req('GET', '/api/logs', { cookie: c2 })).status).toBe(403);
+  // 11. Log terbuka untuk semua master (aktivitas difilter subpohon)
+  expect((await req('GET', '/api/activity', { cookie: c2 })).status).toBe(200);
+  expect((await req('GET', '/api/logs', { cookie: c2 })).status).toBe(200);
+  const act2 = (await req('GET', '/api/activity', { cookie: c2 })).data;
+  expect(act2.results.every(x => x.user_id == null || x.user_id === idOf('tier2') || x.user_id === idOf('slave2'))).toBe(true);
 
   // 12. Rute file/WebDAV tidak melempar ReferenceError akibat parameter scope.
   //     Drive palsu di tes membuatnya gagal di fetch, itu wajar; yang dicegah
@@ -208,4 +212,32 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
       expect(String(e)).not.toContain('is not defined');
     }
   }
+
+  // 13. API key: Tier 2 kelola key sendiri, API v1 ikut database drive pemiliknya
+  const mkKey = async (cookie, name) => {
+    const kr = await req('POST', '/api/api-keys', { cookie, body: { name, permissions: ['api:files:read', 'api:accounts:read'] } });
+    expect(kr.status).toBe(200);
+    return kr.data.key;
+  };
+  const raw1 = await mkKey(c1, 'key-tier1');
+  const raw2 = await mkKey(c2, 'key-tier2');
+
+  const list1 = (await req('GET', '/api/api-keys', { cookie: c1 })).data;
+  const list2 = (await req('GET', '/api/api-keys', { cookie: c2 })).data;
+  expect(list1.map(k => k.name).sort()).toEqual(['key-tier1', 'key-tier2']); // Tier 1 melihat semua
+  expect(list2.map(k => k.name)).toEqual(['key-tier2']);                      // Tier 2 hanya miliknya
+
+  // Tier 2 tidak bisa menghapus key Tier 1
+  const t1Key = list1.find(k => k.name === 'key-tier1');
+  r = await req('DELETE', `/api/api-keys/${t1Key.id}`, { cookie: c2 });
+  expect(r.status).toBe(404);
+
+  // API v1: key Tier 1 global, key Tier 2 hanya akun miliknya
+  const v1Accounts = async (raw) => {
+    const res = await app.request('/api/v1/accounts', { headers: { Authorization: `Bearer ${raw}` } });
+    const data = await res.json();
+    return (data.accounts || []).map(a => a.email).sort();
+  };
+  expect(await v1Accounts(raw1)).toEqual(['owner1@drive.test', 'owner2@drive.test']);
+  expect(await v1Accounts(raw2)).toEqual(['owner2@drive.test']);
 });

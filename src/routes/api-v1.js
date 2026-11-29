@@ -1,18 +1,28 @@
 import { Hono } from 'hono';
 import { authenticateApiKey, checkRateLimit, requireApiPermission } from '../middleware/api-auth.js';
 import { selectAccount } from '../services/account-selector.js';
+import { getSharedFolderId as ownerSharedFolderId } from '../services/shared-folder.js';
+import { scoped } from '../middleware/auth.js';
 import * as drive from '../services/google-drive.js';
 
 const apiv1 = new Hono();
 
-async function getSharedFolderId(db) {
-  const row = await db.prepare("SELECT value FROM settings WHERE key = 'shared_folder_id'").first();
-  return row?.value || null;
+// Folder share milik pemilik API key (kunci legacy untuk Tier 1 / key lama)
+async function getSharedFolderId(db, user) {
+  return ownerSharedFolderId(db, user);
 }
 
-async function getPrimaryAccountId(db) {
-  const row = await db.prepare('SELECT id FROM accounts WHERE is_primary = 1').first();
+async function getPrimaryAccountId(db, user) {
+  const row = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
   return row?.id || null;
+}
+
+// User semu untuk menyaring query sesuai pemilik API key:
+// null = global (Tier 1 / key lama), selain itu scope ke owner-nya.
+function scopeUserFor(apiKey, userRow) {
+  if (!apiKey.userId || !userRow) return null;
+  if (userRow.role === 'master' && userRow.parent_id == null) return null;
+  return { id: userRow.role === 'master' ? userRow.id : (userRow.parent_id ?? 1), role: 'master', parent_id: 1 };
 }
 
 // API key auth + rate limit middleware
@@ -32,6 +42,10 @@ apiv1.use('*', async (c, next) => {
   }
 
   c.set('apiKey', apiKey);
+  const keyUser = apiKey.userId
+    ? await db.prepare('SELECT id, role, parent_id FROM users WHERE id = ?').bind(apiKey.userId).first()
+    : null;
+  c.set('scopeUser', scopeUserFor(apiKey, keyUser));
   await next();
 });
 
@@ -42,10 +56,11 @@ apiv1.get('/files', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
-  const folderId = c.req.query('folderId') || await getSharedFolderId(db);
+  const u = c.get('scopeUser');
+  const folderId = c.req.query('folderId') || await getSharedFolderId(db, u);
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, u);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const files = await drive.listFiles(c.env, db, accountId, folderId);
@@ -59,8 +74,9 @@ apiv1.get('/files/:fileId', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
+  const u = c.get('scopeUser');
   const fileId = c.req.param('fileId');
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, u);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const info = await drive.getFileInfo(c.env, db, accountId, fileId);
@@ -74,8 +90,9 @@ apiv1.get('/files/:fileId/download', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
+  const u = c.get('scopeUser');
   const fileId = c.req.param('fileId');
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, u);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const { metadata, body } = await drive.downloadFile(c.env, db, accountId, fileId);
@@ -95,18 +112,19 @@ apiv1.post('/files/upload', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
+  const u = c.get('scopeUser');
   const formData = await c.req.formData();
   const file = formData.get('file');
-  const folderId = formData.get('folderId') || await getSharedFolderId(db);
+  const folderId = formData.get('folderId') || await getSharedFolderId(db, u);
   if (!file) return c.json({ error: 'No file provided' }, 400);
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
   const buffer = await file.arrayBuffer();
-  const account = await selectAccount(db, buffer.byteLength);
+  const account = await selectAccount(db, buffer.byteLength, u);
   if (!account) return c.json({ error: 'Insufficient storage' }, 507);
 
   // Ensure the selected account has access to the shared folder
-  const hasAccess = await drive.ensureAccountFolderAccess(c.env, db, account.id, folderId);
+  const hasAccess = await drive.ensureAccountFolderAccess(c.env, db, account.id, folderId, u);
   if (!hasAccess) {
     return c.json({ error: `Account ${account.email} cannot access the shared folder.` }, 500);
   }
@@ -128,11 +146,12 @@ apiv1.post('/files/folder', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
+  const u = c.get('scopeUser');
   const { name, parentId } = await c.req.json();
-  const folderId = parentId || await getSharedFolderId(db);
+  const folderId = parentId || await getSharedFolderId(db, u);
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, u);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.createFolder(c.env, db, accountId, folderId, name);
@@ -146,9 +165,10 @@ apiv1.patch('/files/:fileId', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
+  const u = c.get('scopeUser');
   const fileId = c.req.param('fileId');
   const { name } = await c.req.json();
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, u);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.renameFile(c.env, db, accountId, fileId, name);
@@ -162,8 +182,9 @@ apiv1.delete('/files/:fileId', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
+  const u = c.get('scopeUser');
   const fileId = c.req.param('fileId');
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, u);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   await drive.deleteFile(c.env, db, accountId, fileId);
@@ -177,9 +198,10 @@ apiv1.post('/files/:fileId/move', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
+  const u = c.get('scopeUser');
   const fileId = c.req.param('fileId');
   const { newParentId, oldParentId } = await c.req.json();
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, u);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   let removeParent = oldParentId;
@@ -187,7 +209,7 @@ apiv1.post('/files/:fileId/move', async (c) => {
     const fileInfo = await drive.getFileInfo(c.env, db, accountId, fileId);
     removeParent = fileInfo.parents?.[0];
   }
-  const addParent = newParentId || await getSharedFolderId(db);
+  const addParent = newParentId || await getSharedFolderId(db, u);
 
   const result = await drive.moveFile(c.env, db, accountId, fileId, addParent, removeParent);
   return c.json(result);
@@ -200,12 +222,13 @@ apiv1.post('/files/:fileId/copy', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
+  const u = c.get('scopeUser');
   const fileId = c.req.param('fileId');
   const { destinationId } = await c.req.json();
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, u);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
-  const result = await drive.copyFile(c.env, db, accountId, fileId, destinationId || await getSharedFolderId(db));
+  const result = await drive.copyFile(c.env, db, accountId, fileId, destinationId || await getSharedFolderId(db, u));
   return c.json(result);
 });
 
@@ -216,16 +239,24 @@ apiv1.post('/files/:fileId/transfer-owner', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
+  const u = c.get('scopeUser');
   const fileId = c.req.param('fileId');
   const { targetAccountId } = await c.req.json();
   if (!targetAccountId) return c.json({ error: 'No target account provided' }, 400);
 
-  const primaryId = await getPrimaryAccountId(db);
+  const primaryId = await getPrimaryAccountId(db, u);
+  // target harus akun milik pemilik API key
+  const target = await db.prepare(scoped(u, 'SELECT id FROM accounts WHERE id = ?')).bind(targetAccountId).first();
+  if (!target) return c.json({ error: 'Target account not found' }, 404);
   const fileInfo = await drive.getFileInfo(c.env, db, primaryId, fileId);
-  const parentFolder = fileInfo.parents?.[0] || await getSharedFolderId(db);
+  const parentFolder = fileInfo.parents?.[0] || await getSharedFolderId(db, u);
 
   let sourceAccountId;
-  const owner = await db.prepare('SELECT account_id FROM file_owners WHERE file_id = ?').bind(fileId).first();
+  const ownerSql = u
+    ? 'SELECT fo.account_id FROM file_owners fo JOIN accounts a ON a.id = fo.account_id WHERE fo.file_id = ? AND a.owner_id = ?'
+    : 'SELECT account_id FROM file_owners WHERE file_id = ?';
+  const ownerArgs = u ? [fileId, u.id] : [fileId];
+  const owner = await db.prepare(ownerSql).bind(...ownerArgs).first();
   if (owner) {
     sourceAccountId = owner.account_id;
   } else {
@@ -249,7 +280,8 @@ apiv1.get('/accounts', async (c) => {
   if (err) return c.json({ error: err.error }, err.status);
 
   const db = c.get('db');
-  const { results } = await db.prepare('SELECT id, email, display_name, is_primary, storage_limit, storage_used, file_count FROM accounts ORDER BY is_primary DESC, created_at ASC').all();
+  const u = c.get('scopeUser');
+  const { results } = await db.prepare(scoped(u, 'SELECT id, email, display_name, is_primary, storage_limit, storage_used, file_count FROM accounts ORDER BY is_primary DESC, created_at ASC')).all();
   return c.json({ accounts: results });
 });
 

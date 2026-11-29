@@ -47,8 +47,8 @@ export async function authenticate(db, request) {
   if (!user) return null;
 
   if (user.role === 'master') {
-    // Tier 1 (tanpa induk) memegang semua izin; Tier 2 kehilangan izin yang menyangkut seluruh aplikasi
-    user.permissions = user.parent_id == null ? ALL_PERMISSIONS : ALL_PERMISSIONS.filter(p => !GLOBAL_ONLY_PERMISSIONS.includes(p));
+    // Tier 2 = Tier 1 dari sisi izin; pemisahan hanya di level data (database drive per owner)
+    user.permissions = ALL_PERMISSIONS;
   } else {
     const { results } = await db.prepare('SELECT permission FROM user_permissions WHERE user_id = ?').bind(user.id).all();
     user.permissions = results.map(r => r.permission);
@@ -56,12 +56,6 @@ export async function authenticate(db, request) {
 
   return user;
 }
-
-// Izin yang hanya berlaku untuk Tier 1 (menyangkut data seluruh tier)
-const GLOBAL_ONLY_PERMISSIONS = [
-  'settings:keepalive', 'settings:database',
-  'admin:view_activity', 'admin:view_logs', 'admin:manage_api'
-];
 
 // Baris yang dibuat user (share, share-link): Tier2 hanya melihat miliknya.
 // Mengembalikan [sql, args] untuk disisipkan ke query.

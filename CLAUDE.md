@@ -121,13 +121,18 @@ Master has all permissions implicitly. Old permission format (page:*, action:*) 
 
 ## Account Hierarchy (Master Tier 1 / Tier 2 / Slave)
 
-- Tier 1: master tanpa `parent_id`. Root — melihat semua database drive, membuat Master Tier 2 dan Slave, akses log global dan pengaturan aplikasi.
-- Tier 2: master dengan `parent_id` = Tier 1. Database drive sendiri (`accounts.owner_id` = id-nya), membuat Slave, hanya boleh mengubah `shared_folder_id` dan pengaturan tampilan miliknya; tidak membaca secret Google/Turnstile.
+Satu deploy bisa menampung banyak "instance" UDrive: tiap master punya database drive sendiri, jadi tidak perlu deploy app terpisah.
+
+- Tier 1: master tanpa `parent_id`. Root — melihat semua database drive, membuat Master Tier 2 dan Slave.
+- Tier 2: master dengan `parent_id` = Tier 1. Database drive sendiri (`accounts.owner_id` = id-nya), membuat Slave. **Izin sama dengan Tier 1** (semua permission, `src/middleware/auth.js`); pemisahan hanya di level data.
 - Slave: ber-`parent_id`, memakai database drive induknya, dibatasi permission yang diberikan induknya.
 - Penyaringan query lewat `scoped(user, sql)`, `scopePredicate(user)` dan `createdFilter(user)` di `src/middleware/auth.js`. Background job membawa `ctx.user` dari pembuat job.
-- Folder bersama per pemilik: kunci settings `shared_folder_id:<owner_id>` (`src/services/shared-folder.js`); kunci legacy = Tier 1.
-- Guard: `requireMaster` = Tier 1 saja (users/API key/database), `requireAnyMaster` = master mana pun (manajemen user dalam subpohonnya sendiri).
-- Tes: `bun test tests/tier-scope.test.js`.
+- Folder bersama per pemilik: kunci settings `shared_folder_id:<owner_id>` (`src/services/shared-folder.js`); kunci legacy = Tier 1, tidak boleh terbaca Tier 2.
+- API key terikat pembuatnya (`api_keys.user_id`); API v1 menyaring folder/akun sesuai pemilik key. Key Tier 1/legacy = global.
+- Activity log difilter subpohon untuk Tier 2; system log terbuka untuk semua master.
+- `requireMaster` (Tier 1 saja) hanya untuk: export/import seluruh database (menghancurkan data semua master) dan pembuatan Master Tier 2. `requireAnyMaster` = master mana pun (manajemen user dalam subpohonnya sendiri).
+- UI: `isTier2()` di `client/auth-state.js` hanya menyembunyikan blok Database (import/export) di Settings.
+- Tes: `bun test tests/tier-scope.test.js` dan `tests/tier-client.test.js`.
 
 ## API System
 
