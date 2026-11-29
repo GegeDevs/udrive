@@ -4,13 +4,13 @@
   "description": "Unified Google Drive manager - pool multiple free accounts into one",
   "type": "module",
   "scripts": {
-    "dev": "concurrently \"node src/local.js\" \"vite\"",
-    "build": "node scripts/generate-build-info.js && vite build",
-    "start": "node src/local.js"
+    "dev": "bun x concurrently \"bun src/local.js\" \"bun vite\"",
+    "build": "bun scripts/generate-build-info.js && bun vite build",
+    "start": "bun src/local.js",
+    "test": "bun test"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.0",
-    "better-sqlite3": "^11.7.0",
     "dotenv": "^16.4.7",
     "hono": "^4.12.25",
     "qrcode-generator": "2.0.4"
@@ -22,7 +22,6 @@
     "vite": "^6.3.5"
   },
   "allowScripts": {
-    "better-sqlite3@11.10.0": true,
     "esbuild@0.25.12": true
   }
 }

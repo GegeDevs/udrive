@@ -1,12 +1,12 @@
 // Runnable check for the WebDAV endpoint.
 //
-//   PORT=3999 node src/local.js          # in one shell
-//   node scripts/check-webdav.mjs        # in another
+//   PORT=3999 bun src/local.js          # in one shell
+//   bun scripts/check-webdav.mjs        # in another
 //
 // Creates a temp folder + file through WebDAV, reads it back, then deletes it.
 // Requires a configured shared folder and at least one account.
 
-import Database from 'better-sqlite3';
+import { Database } from 'bun:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
 
 const BASE = `http://localhost:${process.env.PORT || 3999}`;

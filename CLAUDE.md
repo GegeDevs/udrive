@@ -6,14 +6,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 UDrive is a unified Google Drive manager that pools multiple free Google Drive accounts (15GB each) into one seamless storage interface. It uses a shared folder concept where one primary account shares a folder with all other accounts, and uploads are automatically distributed to accounts with available space.
 
-The project now supports Docker and native Node.js only. Hosted edge runtimes and external queue services are intentionally not supported.
+The project now supports Docker and native Bun only. Hosted edge runtimes and external queue services are intentionally not supported.
 
 ## Commands
 
 ```bash
-npm run dev      # Hono server (port 3000) + Vite dev server (port 5173, hot reload)
-npm run build    # Build frontend to dist/
-npm start        # Production server (Hono on Node.js, serves dist/)
+bun run dev      # Hono server (port 3000) + Vite dev server (port 5173, hot reload)
+bun run build    # Build frontend to dist/
+bun start        # Production server (Hono on Bun, serves dist/)
 ```
 
 Development: access via `localhost:5173` (Vite proxies /api/, /auth/, /dlink/, and /share/ to :3000).
@@ -21,12 +21,12 @@ Production: access via `localhost:3000`.
 
 ## Architecture
 
-**Backend** (`src/`): Hono framework on Node.js.
+**Backend** (`src/`): Hono framework on Bun.
 
 - `src/app.js` — Hono app factory, accepts DB getter and env vars, mounts all routes
-- `src/local.js` — Node.js entry point for native/Docker, uses @hono/node-server + better-sqlite3, serves `dist/`, runs keep-alive and share cleanup schedulers
+- `src/local.js` — Bun entry point for native/Docker, uses @hono/node-server + bun:sqlite, serves `dist/`, runs keep-alive and share cleanup schedulers
 - `src/db/index.js` — SQLite DB factory + initDB (creates tables, runs migrations, migrates old permissions)
-- `src/db/local.js` — better-sqlite3 wrapper with async prepare/bind/first/all/run API
+- `src/db/local.js` — bun:sqlite wrapper with async prepare/bind/first/all/run API
 - `src/middleware/auth.js` — Session auth: authenticate, requireAuth, requireMaster, requirePermission, hasPageAccess, createSession, deleteSession. Exports ALL_PERMISSIONS and PERMISSION_GROUPS
 - `src/middleware/api-auth.js` — API key auth: authenticateApiKey, checkRateLimit, requireApiPermission, generateApiKey
 - `src/services/google-drive.js` — All Drive operations via direct REST fetch (no googleapis package)
@@ -74,10 +74,10 @@ Production: access via `localhost:3000`.
 - `client/components/breadcrumb.js` — Folder navigation breadcrumb
 
 **Key design decisions:**
-- Docker/native Node.js is the only supported runtime.
-- DB abstraction: `src/db/local.js` wraps better-sqlite3 with an async API so route code can consistently use `prepare().bind().first/all/run()`.
+- Docker/native Bun is the only supported runtime.
+- DB abstraction: `src/db/local.js` wraps bun:sqlite with an async API so route code can consistently use `prepare().bind().first/all/run()`.
 - All routes use `c.get('db')` for database and `c.env` for Google/Turnstile credentials.
-- `createApp(db, envVars)` wires the Node DB instance and env into request context.
+- `createApp(db, envVars)` wires the DB instance and env into request context.
 - Google Drive API uses direct REST fetch, not googleapis.
 - Cloudflare Turnstile is optional bot protection for sharing, not a deployment target.
 - TailwindCSS v4 dark mode: `@custom-variant dark (&:where(.dark, .dark *))` for class-based toggle.
@@ -125,8 +125,8 @@ Public API at `/api/v1/*` authenticated via Bearer token (API key format: `udriv
 
 ## Deploy Targets
 
-- **Native:** `npm run build && npm start` → `src/local.js` → Hono on @hono/node-server + better-sqlite3
-- **Docker:** `docker compose up -d` → same Node runtime, persistent volume at `/app/data`
+- **Native:** `bun run build && bun start` → `src/local.js` → Hono on @hono/node-server + bun:sqlite
+- **Docker:** `docker compose up -d` → same Bun runtime, persistent volume at `/app/data`
 
 ## Docker
 

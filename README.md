@@ -31,12 +31,12 @@ Unified Google Drive Manager — pool multiple free Google Drive accounts (15GB 
 - **Account Colors** — Unique color per account card
 - **Database Export/Import** — Migrate data between native or Docker deployments
 - **API Access** — Public REST API with key-based auth, per-key permissions, rate limiting, and management UI
-- **Docker/Native Deployment** — Runs as a Node.js app with SQLite persistence
+- **Docker/Native Deployment** — Runs as a Bun app with SQLite persistence
 
 ## Tech Stack
 
-- **Backend:** Hono on Node.js
-- **Database:** SQLite via `better-sqlite3`
+- **Backend:** Hono on Bun
+- **Database:** SQLite via `bun:sqlite`
 - **Frontend:** Vite, Vanilla JS, TailwindCSS v4
 - **Auth:** PBKDF2 password hashing with Web Crypto API, session tokens via httpOnly cookies
 - **Google API:** Direct REST API via `fetch` without the `googleapis` package
@@ -46,7 +46,7 @@ Unified Google Drive Manager — pool multiple free Google Drive accounts (15GB 
 
 ### Prerequisites
 
-- Node.js 20+ recommended
+- Bun 1.4+ recommended
 - Google Cloud project with OAuth 2.0 credentials and Google Drive API enabled
 - Docker, if using the recommended container deployment
 - Optional Cloudflare Turnstile keys for public share captcha protection
@@ -56,7 +56,7 @@ Unified Google Drive Manager — pool multiple free Google Drive accounts (15GB 
 ```bash
 git clone https://github.com/GegeDevs/udrive.git
 cd udrive
-npm install
+bun install
 ```
 
 Create `.env`:
@@ -81,7 +81,7 @@ If Turnstile keys are not set, file sharing works without captcha verification.
 ## Development
 
 ```bash
-npm run dev
+bun run dev
 ```
 
 This starts two servers:
@@ -94,11 +94,11 @@ Use `http://localhost:5173` during development. Vite proxies `/api/`, `/auth/`, 
 ## Native Production
 
 ```bash
-npm run build
-npm start
+bun run build
+bun start
 ```
 
-Production runs on `http://localhost:3000`. The Node server serves the built frontend from `dist/` and stores SQLite data at `data/udrive.db`.
+Production runs on `http://localhost:3000`. The Bun server serves the built frontend from `dist/` and stores SQLite data at `data/udrive.db`.
 
 ## Docker
 
@@ -107,10 +107,10 @@ docker compose up -d
 docker compose logs -f
 ```
 
-Docker uses the same Node runtime as native production:
+Docker uses the same Bun runtime as native production:
 
 - App port: `3000`
-- Runtime command: `node src/local.js`
+- Runtime command: `bun src/local.js`
 - Persistent database volume: `udrive-db:/app/data`
 - Optional `.env` file is loaded automatically by Compose
 
@@ -135,7 +135,7 @@ The OAuth redirect URI is derived automatically from the request domain
 
 ## First Run
 
-1. Start the server with `npm run dev` or `npm start` after a production build.
+1. Start the server with `bun run dev` or `bun start` after a production build.
 2. Open `http://localhost:5173` in development or `http://localhost:3000` in production.
 3. Create your Master account in the setup wizard.
 4. Add Google Drive accounts from the Accounts page.
@@ -161,7 +161,7 @@ UDrive includes public upload/download pages that can be used without logging in
 - Each upload generates a unique share link with configurable expiry.
 - Password protection is optional per file.
 - Files are distributed to allowed accounts with available space.
-- Expired files are cleaned up by the Node scheduler.
+- Expired files are cleaned up by the Bun scheduler.
 - Orphaned files deleted from Drive are cleaned from the database.
 
 ### Security
@@ -228,10 +228,10 @@ Available API permissions:
 
 ```text
 udrive/
-├── src/                  # Backend (Hono on Node.js)
+├── src/                  # Backend (Hono on Bun)
 │   ├── app.js            # Hono app factory and route mounting
-│   ├── local.js          # Node/Docker entrypoint
-│   ├── db/               # SQLite DB factory and better-sqlite3 wrapper
+│   ├── local.js          # Bun/Docker entrypoint
+│   ├── db/               # SQLite DB factory and bun:sqlite wrapper
 │   ├── middleware/        # Auth and API auth middleware
 │   ├── routes/           # API routes
 │   │   ├── auth.js       # OAuth flow

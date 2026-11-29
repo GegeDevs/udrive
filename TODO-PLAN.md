@@ -103,7 +103,7 @@
 - File, account, upload, download, move, copy, delete, and transfer endpoints
 
 ### Deployment
-- Docker/native Node.js deployment with better-sqlite3
+- Docker/native Bun deployment with bun:sqlite
 - Hono backend on Node.js
 - Vite + TailwindCSS frontend build
 
