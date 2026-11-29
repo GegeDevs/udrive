@@ -5,7 +5,7 @@ import { hashPassword, verifyPassword } from '../services/password.js';
 import { logSystem } from '../services/logger.js';
 import { cleanupExpiredShares } from '../services/share-cleanup.js';
 import { rescheduleShareCleanupScheduler } from '../services/share-cleanup-scheduler.js';
-import { requireAuth, requirePermission } from '../middleware/auth.js';
+import { requireAuth, requirePermission, scoped, scopePredicate } from '../middleware/auth.js';
 import { addClient, removeClient, broadcast } from '../services/share-events.js';
 
 function generateShareId() {
@@ -339,11 +339,12 @@ shareAdmin.get('/list', async (c) => {
   const limit = parseInt(c.req.query('limit')) || 50;
   const offset = (page - 1) * limit;
 
+  const [pred, ownerArgs] = scopePredicate(user);
   const { results } = await db.prepare(
-    'SELECT * FROM shared_files ORDER BY created_at DESC LIMIT ? OFFSET ?'
-  ).bind(limit, offset).all();
+    `SELECT * FROM shared_files WHERE ${pred} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+  ).bind(...ownerArgs, limit, offset).all();
 
-  const countRow = await db.prepare('SELECT COUNT(*) as total FROM shared_files').first();
+  const countRow = await db.prepare(`SELECT COUNT(*) as total FROM shared_files WHERE ${pred}`).bind(...ownerArgs).first();
 
   return c.json({
     shares: results.map(f => ({
@@ -372,7 +373,8 @@ shareAdmin.delete('/:shareId', async (c) => {
   const db = c.get('db');
   const shareId = c.req.param('shareId');
 
-  const file = await db.prepare('SELECT * FROM shared_files WHERE share_id = ?').bind(shareId).first();
+  const [pred, ownerArgs] = scopePredicate(user);
+  const file = await db.prepare(`SELECT * FROM shared_files WHERE share_id = ? AND ${pred}`).bind(shareId, ...ownerArgs).first();
   if (!file) return c.json({ error: 'Share not found' }, 404);
 
   try { await permanentDeleteFile(c.env, db, file.account_id, file.drive_file_id); } catch {}
@@ -433,7 +435,7 @@ shareAdmin.get('/accounts', async (c) => {
 
   const db = c.get('db');
   const { results: accounts } = await db.prepare(
-    'SELECT id, email, display_name, is_primary, storage_limit, storage_used, card_color FROM accounts ORDER BY is_primary DESC, email ASC'
+    scoped(user, 'SELECT id, email, display_name, is_primary, storage_limit, storage_used, card_color FROM accounts ORDER BY is_primary DESC, email ASC')
   ).all();
 
   const setting = await db.prepare("SELECT value FROM settings WHERE key = 'share_allowed_accounts'").first();

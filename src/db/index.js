@@ -172,6 +172,25 @@ export async function initDB(db) {
   try { await db.prepare('SELECT card_color FROM accounts LIMIT 0').all(); } catch { db.exec("ALTER TABLE accounts ADD COLUMN card_color TEXT DEFAULT ''"); }
   try { await db.prepare('SELECT session_timeout_hours FROM users LIMIT 0').all(); } catch { db.exec("ALTER TABLE users ADD COLUMN session_timeout_hours INTEGER DEFAULT 24"); }
   try { await db.prepare('SELECT file_count FROM accounts LIMIT 0').all(); } catch { db.exec("ALTER TABLE accounts ADD COLUMN file_count INTEGER DEFAULT 0"); }
+  try { await db.prepare('SELECT last_error FROM accounts LIMIT 0').all(); } catch { db.exec('ALTER TABLE accounts ADD COLUMN last_error TEXT'); }
+  try { await db.prepare('SELECT last_error_at FROM accounts LIMIT 0').all(); } catch { db.exec('ALTER TABLE accounts ADD COLUMN last_error_at TEXT'); }
+  // Hierarki master: parent_id NULL = Tier 1; master ber-parent = Tier 2; slave ber-parent = milik master itu.
+  try { await db.prepare('SELECT parent_id FROM users LIMIT 0').all(); } catch { db.exec('ALTER TABLE users ADD COLUMN parent_id INTEGER'); }
+  // owner_id = master pemilik database drive (data lama otomatis milik Tier 1)
+  try { await db.prepare('SELECT owner_id FROM accounts LIMIT 0').all(); } catch { db.exec('ALTER TABLE accounts ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 1'); }
+  await db.exec('CREATE INDEX IF NOT EXISTS idx_accounts_owner ON accounts (owner_id)');
+  // backfill: slave lama tetap punya induk, akun lama tetap milik Tier 1 (admin pertama)
+  await db.exec("UPDATE users SET parent_id = 1 WHERE role = 'slave' AND parent_id IS NULL AND id != 1");
+  await db.exec('UPDATE accounts SET owner_id = 1 WHERE owner_id IS NULL');
+  // folder share legacy disalin ke kunci milik Tier 1 agar tiap tier punya folder sendiri
+  const tier1 = await db.prepare('SELECT id FROM users WHERE parent_id IS NULL ORDER BY id LIMIT 1').first();
+  if (tier1) {
+    await db.prepare(
+      `INSERT INTO settings (key, value)
+       SELECT 'shared_folder_id:' || ?, value FROM settings WHERE key = 'shared_folder_id' AND value != ''
+       AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'shared_folder_id:' || ?)`
+    ).bind(tier1.id, tier1.id).run();
+  }
 
   // Migrate old permission format to new
   migratePermissions(db);

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { requireAuth, requirePermission } from '../middleware/auth.js';
+import { requireAuth, requirePermission, scoped, createdFilter } from '../middleware/auth.js';
 import * as drive from '../services/google-drive.js';
 import { hashPassword, verifyPassword } from '../services/password.js';
 
@@ -28,16 +28,16 @@ async function getRow(db, token) {
   return db.prepare('SELECT * FROM share_links WHERE token = ?').bind(token).first();
 }
 
-async function resolveOwnerAccountId(env, db, fileId) {
+async function resolveOwnerAccountId(env, db, fileId, user) {
   const owner = await db.prepare('SELECT account_id FROM file_owners WHERE file_id = ?').bind(fileId).first();
   if (owner) return owner.account_id;
 
-  const primary = await db.prepare('SELECT id FROM accounts WHERE is_primary = 1').first();
+  const primary = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
   if (!primary) return null;
 
   const ownerEmail = await drive.getFileOwnerEmail(env, db, primary.id, fileId).catch(() => null);
   if (ownerEmail) {
-    const matched = await db.prepare('SELECT id FROM accounts WHERE email = ?').bind(ownerEmail).first();
+    const matched = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE email = ?')).bind(ownerEmail).first();
     if (matched) {
       await db.prepare('INSERT OR REPLACE INTO file_owners (file_id, account_id) VALUES (?, ?)').bind(fileId, matched.id).run();
       return matched.id;
@@ -209,7 +209,8 @@ shareLinkAdmin.get('/', async (c) => {
   if (err) return err;
 
   const db = c.get('db');
-  const rows = (await db.prepare('SELECT * FROM share_links ORDER BY created_at DESC').all()).results;
+  const [where, ownerArgs] = createdFilter(user);
+  const rows = (await db.prepare(`SELECT * FROM share_links ${where} ORDER BY created_at DESC`).bind(...ownerArgs).all()).results;
   return c.json({
     links: rows.map(r => ({
       id: r.id,
@@ -239,7 +240,7 @@ shareLinkAdmin.post('/', async (c) => {
   const fileId = body.fileId;
   if (!fileId) return c.json({ error: 'fileId required' }, 400);
 
-  const accountId = await resolveOwnerAccountId(c.env, db, fileId);
+  const accountId = await resolveOwnerAccountId(c.env, db, fileId, user);
   if (!accountId) return c.json({ error: 'No account available' }, 400);
 
   let info;
@@ -293,7 +294,8 @@ shareLinkAdmin.delete('/:id', async (c) => {
   const db = c.get('db');
   const id = parseInt(c.req.param('id'));
   if (!Number.isFinite(id)) return c.json({ error: 'Invalid id' }, 400);
-  const result = await db.prepare('DELETE FROM share_links WHERE id = ?').bind(id).run();
+  const [where, ownerArgs] = createdFilter(user);
+  const result = await db.prepare(`DELETE FROM share_links WHERE id = ? ${where}`).bind(id, ...ownerArgs).run();
   if (!result.meta?.changes) return c.json({ error: 'Share link not found' }, 404);
   return c.json({ ok: true });
 });

@@ -30,13 +30,17 @@ async function refreshStaleAccounts() {
         const quota = await getStorageQuota(env, db, acc.id);
         await db
           .prepare(
-            `UPDATE accounts SET storage_limit = ?, storage_used = ?, file_count = ?, updated_at = datetime('now') WHERE id = ?`
+            `UPDATE accounts SET storage_limit = ?, storage_used = ?, file_count = ?, updated_at = datetime('now'), last_error = NULL, last_error_at = NULL WHERE id = ?`
           )
           .bind(quota.limit, quota.used, quota.fileCount, acc.id)
           .run();
         ok++;
       } catch (err) {
         console.error(`Accounts storage refresh failed for ${acc.email}:`, err.message);
+        await db
+          .prepare(`UPDATE accounts SET last_error = ?, last_error_at = datetime('now') WHERE id = ?`)
+          .bind(String(err?.message || err), acc.id)
+          .run();
       }
     }
     console.log(`Accounts storage: refreshed ${ok}/${results.length} account(s)`);

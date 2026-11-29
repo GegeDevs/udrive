@@ -1,4 +1,5 @@
 import { refreshTokenIfNeeded } from './token-manager.js';
+import { scoped } from '../middleware/auth.js';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
@@ -233,15 +234,15 @@ async function canAccessFolder(env, db, accountId, folderId) {
   }
 }
 
-export async function ensureAccountFolderAccess(env, db, accountId, folderId) {
+export async function ensureAccountFolderAccess(env, db, accountId, folderId, user = null) {
   if (!folderId) return false;
   if (await canAccessFolder(env, db, accountId, folderId)) return true;
 
   try {
-    const account = await db.prepare('SELECT email FROM accounts WHERE id = ?').bind(accountId).first();
+    const account = await db.prepare(scoped(user, 'SELECT email FROM accounts WHERE id = ?')).bind(accountId).first();
     if (!account?.email) return false;
 
-    const primary = await db.prepare('SELECT id FROM accounts WHERE is_primary = 1').first();
+    const primary = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
     if (!primary) return false;
 
     const shared = await shareFolder(env, db, primary.id, folderId, account.email);
@@ -338,8 +339,8 @@ export async function getThumbnail(env, db, accountId, fileId, size = 200) {
 // metadata through each account's token (all checked in parallel). Returns the
 // account id, or null when the folder cannot be read or its owner is not one
 // of the configured accounts.
-export async function findSharedFolderOwner(env, db, folderId) {
-  const { results: accounts } = await db.prepare('SELECT id, email FROM accounts').all();
+export async function findSharedFolderOwner(env, db, folderId, user = null) {
+  const { results: accounts } = await db.prepare(scoped(user, 'SELECT id, email FROM accounts')).all();
   const checks = accounts.map(async (acc) => {
     try {
       const headers = await getAuthHeaders(env, db, acc.id);

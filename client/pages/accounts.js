@@ -3,6 +3,7 @@ import { renderStorageBar } from '../components/storage-bar.js';
 import { showToast } from '../components/toast.js';
 import { renderSidebar } from '../components/sidebar.js';
 import { hasPermission } from '../auth-state.js';
+import { formatDateTime } from '../time-utils.js';
 
 export function renderAccountsPage() {
   const main = document.getElementById('main-content');
@@ -418,10 +419,16 @@ async function loadAccounts() {
                   ${acc.is_primary ? '<span class="px-2 py-0.5 text-[10px] md:text-xs font-medium bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 rounded-full shrink-0">Primary</span>' : ''}
                 </div>
                 <p class="text-xs md:text-sm text-gray-500 dark:text-gray-400 truncate">${escapeHtml(acc.email)}</p>
+                ${acc.last_error ? `
+                <span class="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 text-[10px] md:text-xs font-medium bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 rounded-full max-w-full" title="${escapeHtml(`${acc.last_error} (last attempt: ${formatDateTime(acc.last_error_at)})`)}">
+                  <span class="material-icons-outlined text-[13px] leading-none">error_outline</span>
+                  <span class="truncate">Update failed</span>
+                </span>` : ''}
               </div>
             </div>
             <div class="mb-3">
               ${renderStorageBar(acc.storage_used, acc.storage_limit, acc.file_count)}
+              <p class="text-[11px] text-gray-400 dark:text-gray-500 mt-1.5" title="Last time account data was updated">Updated ${formatDateTime(acc.updated_at)}</p>
             </div>
             <div class="flex items-center gap-2 mt-auto">
               ${!acc.is_primary && hasPermission('accounts:set_primary') ? `
@@ -614,5 +621,6 @@ async function applyColor(accountId, color) {
 function escapeHtml(str) {
   const div = document.createElement('div');
   div.textContent = str || '';
-  return div.innerHTML;
+  // Quotes too: the value also lands in title="..." attributes.
+  return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }

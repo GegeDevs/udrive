@@ -3,6 +3,7 @@ dist/
 data/*.db
 data/*.db-wal
 data/*.db-shm
+data/*.bak-*
 .env
 .claude/
 init.txt

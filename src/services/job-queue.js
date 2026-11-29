@@ -87,9 +87,16 @@ async function runJob(db, job) {
     ).bind(done ?? null, total ?? null, failed ?? null, message ?? null, job.id).run();
   };
 
+  // user pembuat job dipakai handler untuk menyaring akun (scope per tier)
+  const jobUser = job.created_by
+    ? await db.prepare('SELECT id, role, parent_id FROM users WHERE id = ?').bind(job.created_by).first()
+    : null;
+  if (job.created_by && !jobUser) throw new Error('Job owner no longer exists');
+
   const ctx = {
     db,
     env: await getEnv(),
+    user: jobUser,
     payload: job.payload ? JSON.parse(job.payload) : {},
     progress,
     isCancelled: () => cancelRequested.has(job.id)

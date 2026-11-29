@@ -119,6 +119,16 @@ share: share:view, share:manage, share:settings
 
 Master has all permissions implicitly. Old permission format (page:*, action:*) is auto-migrated on startup.
 
+## Account Hierarchy (Master Tier 1 / Tier 2 / Slave)
+
+- Tier 1: master tanpa `parent_id`. Root — melihat semua database drive, membuat Master Tier 2 dan Slave, akses log global dan pengaturan aplikasi.
+- Tier 2: master dengan `parent_id` = Tier 1. Database drive sendiri (`accounts.owner_id` = id-nya), membuat Slave, hanya boleh mengubah `shared_folder_id` dan pengaturan tampilan miliknya; tidak membaca secret Google/Turnstile.
+- Slave: ber-`parent_id`, memakai database drive induknya, dibatasi permission yang diberikan induknya.
+- Penyaringan query lewat `scoped(user, sql)`, `scopePredicate(user)` dan `createdFilter(user)` di `src/middleware/auth.js`. Background job membawa `ctx.user` dari pembuat job.
+- Folder bersama per pemilik: kunci settings `shared_folder_id:<owner_id>` (`src/services/shared-folder.js`); kunci legacy = Tier 1.
+- Guard: `requireMaster` = Tier 1 saja (users/API key/database), `requireAnyMaster` = master mana pun (manajemen user dalam subpohonnya sendiri).
+- Tes: `bun test tests/tier-scope.test.js`.
+
 ## API System
 
 Public API at `/api/v1/*` authenticated via Bearer token (API key format: `udrive_` + 64 hex). Per-key permissions: `api:files:read`, `api:files:download`, `api:files:upload`, `api:files:write`, `api:files:transfer`, `api:accounts:read`. Rate limiting is per key and configurable.

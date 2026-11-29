@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { requireAuth, requirePermission } from '../middleware/auth.js';
 import { selectAccount } from '../services/account-selector.js';
+import { scoped } from '../middleware/auth.js';
+import { getSharedFolderId as sharedFolderId } from '../services/shared-folder.js';
 import { logActivity, logSystem } from '../services/logger.js';
 import { mapWithConcurrency, getConcurrencyLimit } from '../services/concurrency.js';
 import * as drive from '../services/google-drive.js';
@@ -18,26 +20,21 @@ function clearSearchCache() {
   searchCache.clear();
 }
 
-async function getSharedFolderId(db) {
-  const row = await db.prepare("SELECT value FROM settings WHERE key = 'shared_folder_id'").first();
-  return row?.value || null;
-}
-
-async function getPrimaryAccountId(db) {
-  const row = await db.prepare('SELECT id FROM accounts WHERE is_primary = 1').first();
+async function getPrimaryAccountId(db, user) {
+  const row = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
   return row?.id || null;
 }
 
-async function resolveFileOwnerAccountId(c, db, fileId) {
+async function resolveFileOwnerAccountId(c, db, fileId, user) {
   const owner = await db.prepare('SELECT account_id FROM file_owners WHERE file_id = ?').bind(fileId).first();
   if (owner) return owner.account_id;
 
-  const primaryId = await getPrimaryAccountId(db);
+  const primaryId = await getPrimaryAccountId(db, user);
   if (!primaryId) return null;
 
   const ownerEmail = await drive.getFileOwnerEmail(c.env, db, primaryId, fileId);
   if (ownerEmail) {
-    const matchedAccount = await db.prepare('SELECT id FROM accounts WHERE email = ?').bind(ownerEmail).first();
+    const matchedAccount = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE email = ?')).bind(ownerEmail).first();
     if (matchedAccount) {
       await db.prepare('INSERT OR REPLACE INTO file_owners (file_id, account_id) VALUES (?, ?)').bind(fileId, matchedAccount.id).run();
       return matchedAccount.id;
@@ -56,12 +53,12 @@ async function deleteOneFile(env, db, fileId, accountId) {
 // Walk the folder tree and collect every file/folder with its owning account.
 // Owner lookups are parallelised; tree recursion stays depth-first because each
 // folder listing depends on its parent.
-async function scanFolderTree(env, db, rootFolderId, rootAccountId, depth = 0, acc = { files: [], folders: [] }, onProgress = async () => {}) {
+async function scanFolderTree(env, db, rootFolderId, rootAccountId, depth = 0, acc = { files: [], folders: [] }, onProgress = async () => {}, user = null) {
   const children = await drive.listAllFiles(env, db, rootAccountId, rootFolderId);
   const limit = await getConcurrencyLimit(db);
 
   const withOwners = await mapWithConcurrency(children, limit, async (child) => {
-    const childAccountId = await resolveFileOwnerAccountId({ env }, db, child.id);
+    const childAccountId = await resolveFileOwnerAccountId({ env }, db, child.id, user);
     if (!childAccountId) throw new Error('No primary account set');
     return { ...child, accountId: childAccountId };
   });
@@ -89,7 +86,7 @@ async function scanFolderTree(env, db, rootFolderId, rootAccountId, depth = 0, a
         depth: depth + 1,
         accountId: child.accountId
       });
-      await scanFolderTree(env, db, child.id, child.accountId, depth + 1, acc, onProgress);
+      await scanFolderTree(env, db, child.id, child.accountId, depth + 1, acc, onProgress, user);
     }
   }
 
@@ -130,18 +127,18 @@ async function executeFolderDeletePlan(env, db, plan, rootFolderId, rootAccountI
   return { deletedFiles, deletedFolders, failed: errors.length, errors };
 }
 
-async function deleteTree(env, db, fileId, accountId, { onScan, execute } = {}) {
-  const scanned = await scanFolderTree(env, db, fileId, accountId, 0, { files: [], folders: [] }, onScan);
+async function deleteTree(env, db, fileId, accountId, { onScan, execute } = {}, user = null) {
+  const scanned = await scanFolderTree(env, db, fileId, accountId, 0, { files: [], folders: [] }, onScan, user);
   const plan = buildFolderDeletePlan(scanned);
   return executeFolderDeletePlan(env, db, plan, fileId, accountId, execute);
 }
 
-registerJobHandler('delete-folder', async ({ db, env, payload, progress, isCancelled }) => {
+registerJobHandler('delete-folder', async ({ db, env, user, payload, progress, isCancelled }) => {
   await progress({ message: 'Scanning folder…', done: 0, total: 0 });
 
   const scanned = await scanFolderTree(
     env, db, payload.fileId, payload.accountId, 0, { files: [], folders: [] },
-    async (count) => progress({ message: `Scanning: ${count} item(s) found` })
+    async (count) => progress({ message: `Scanning: ${count} item(s) found` }), user
   );
 
   if (isCancelled()) throw new JobCancelled();
@@ -153,7 +150,7 @@ registerJobHandler('delete-folder', async ({ db, env, payload, progress, isCance
   return executeFolderDeletePlan(env, db, plan, payload.fileId, payload.accountId, { progress, isCancelled });
 });
 
-registerJobHandler('delete-items', async ({ db, env, payload, progress, isCancelled }) => {
+registerJobHandler('delete-items', async ({ db, env, user, payload, progress, isCancelled }) => {
   const ids = payload.fileIds || [];
   const errors = [];
   let deletedFiles = 0;
@@ -163,7 +160,7 @@ registerJobHandler('delete-items', async ({ db, env, payload, progress, isCancel
     if (isCancelled()) throw new JobCancelled();
 
     try {
-      const accountId = await resolveFileOwnerAccountId({ env }, db, ids[i]);
+      const accountId = await resolveFileOwnerAccountId({ env }, db, ids[i], user);
       if (!accountId) throw new Error('Owner account not found');
 
       const info = await drive.getFileInfo(env, db, accountId, ids[i]);
@@ -177,7 +174,7 @@ registerJobHandler('delete-items', async ({ db, env, payload, progress, isCancel
               message: `Deleting… ${deletedFiles + deletedFolders + done} item(s)`
             })
           }
-        });
+        }, user);
         deletedFiles += summary.deletedFiles;
         deletedFolders += summary.deletedFolders;
         errors.push(...summary.errors);
@@ -203,8 +200,8 @@ registerJobHandler('delete-items', async ({ db, env, payload, progress, isCancel
 
 // Empty every account's trash. Listing and deleting both run in parallel;
 // permanent deletes are single API calls, so batching them is the whole win.
-registerJobHandler('empty-trash', async ({ db, env, progress, isCancelled }) => {
-  const { results: accounts } = await db.prepare('SELECT id, email FROM accounts').all();
+registerJobHandler('empty-trash', async ({ db, env, user, progress, isCancelled }) => {
+  const { results: accounts } = await db.prepare(scoped(user, 'SELECT id, email FROM accounts')).all();
   const limit = Math.max(5, await getConcurrencyLimit(db));
 
   await progress({ message: 'Scanning trash…', done: 0, total: 0 });
@@ -279,7 +276,7 @@ files.get('/trash/list', async (c) => {
   if (err) return err;
 
   const db = c.get("db");
-  const { results: accounts } = await db.prepare('SELECT id, email, display_name FROM accounts').all();
+  const { results: accounts } = await db.prepare(scoped(user, 'SELECT id, email, display_name FROM accounts')).all();
 
   // Query all accounts with parallel workers. Trash only does one lightweight
   // API call per account, so it tolerates more concurrency than deletes; keep
@@ -316,10 +313,10 @@ files.get('/search', async (c) => {
   if (q.length < 2) return c.json({ error: 'Enter at least 2 characters' }, 400);
 
   const db = c.get('db');
-  const rootId = await getSharedFolderId(db);
+  const rootId = await sharedFolderId(db, user);
   if (!rootId) return c.json({ error: 'No shared folder configured' }, 400);
 
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const needle = q.toLowerCase();
@@ -402,10 +399,10 @@ files.get('/', async (c) => {
   if (err) return err;
 
   const db = c.get("db");
-  const folderId = c.req.query('folderId') || await getSharedFolderId(db);
+  const folderId = c.req.query('folderId') || await sharedFolderId(db, user);
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.listFiles(c.env, db, accountId, folderId);
@@ -431,12 +428,12 @@ files.post('/upload', async (c) => {
   const db = c.get("db");
   const formData = await c.req.formData();
   const file = formData.get('file');
-  const folderId = formData.get('folderId') || await getSharedFolderId(db);
+  const folderId = formData.get('folderId') || await sharedFolderId(db, user);
   if (!file) return c.json({ error: 'No file provided' }, 400);
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
   const buffer = await file.arrayBuffer();
-  const account = await selectAccount(db, buffer.byteLength);
+  const account = await selectAccount(db, buffer.byteLength, user);
   if (!account) return c.json({ error: 'Insufficient storage across all accounts' }, 507);
 
   // Ensure the selected account has access to the shared folder
@@ -466,7 +463,7 @@ files.get('/:fileId/info', async (c) => {
 
   const db = c.get("db");
   const fileId = c.req.param('fileId');
-  const primaryId = await getPrimaryAccountId(db);
+  const primaryId = await getPrimaryAccountId(db, user);
   if (!primaryId) return c.json({ error: 'No primary account set' }, 400);
 
   const fileInfo = await drive.getFileInfo(c.env, db, primaryId, fileId);
@@ -479,13 +476,13 @@ files.get('/:fileId/info', async (c) => {
   if (canViewUploader) {
     const owner = await db.prepare('SELECT account_id FROM file_owners WHERE file_id = ?').bind(fileId).first();
     if (owner) {
-      const acc = await db.prepare('SELECT email, display_name FROM accounts WHERE id = ?').bind(owner.account_id).first();
+      const acc = await db.prepare(scoped(user, 'SELECT email, display_name FROM accounts WHERE id = ?')).bind(owner.account_id).first();
       if (acc) { uploaderEmail = acc.email; uploaderName = acc.display_name; }
     } else {
       const ownerEmail = await drive.getFileOwnerEmail(c.env, db, primaryId, fileId);
       if (ownerEmail) {
         uploaderEmail = ownerEmail;
-        const acc = await db.prepare('SELECT display_name FROM accounts WHERE email = ?').bind(ownerEmail).first();
+        const acc = await db.prepare(scoped(user, 'SELECT display_name FROM accounts WHERE email = ?')).bind(ownerEmail).first();
         if (acc) uploaderName = acc.display_name;
       }
     }
@@ -503,7 +500,7 @@ files.get('/:fileId/download', async (c) => {
 
   const db = c.get("db");
   const fileId = c.req.param('fileId');
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const { metadata, body } = await drive.downloadFile(c.env, db, accountId, fileId);
@@ -527,7 +524,7 @@ files.post('/:fileId/download-token', async (c) => {
 
   const db = c.get("db");
   const fileId = c.req.param('fileId');
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   // Get file size to calculate expiry
@@ -562,7 +559,7 @@ files.get('/:fileId/thumbnail', async (c) => {
   const db = c.get("db");
   const fileId = c.req.param('fileId');
   const size = parseInt(c.req.query('size') || '200');
-  const accountId = await resolveFileOwnerAccountId(c, db, fileId);
+  const accountId = await resolveFileOwnerAccountId(c, db, fileId, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.getThumbnail(c.env, db, accountId, fileId, size);
@@ -586,7 +583,7 @@ files.get('/:fileId/preview', async (c) => {
 
   const db = c.get("db");
   const fileId = c.req.param('fileId');
-  const accountId = await resolveFileOwnerAccountId(c, db, fileId);
+  const accountId = await resolveFileOwnerAccountId(c, db, fileId, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const rangeHeader = c.req.header('Range');
@@ -631,10 +628,10 @@ files.post('/folder', async (c) => {
 
   const db = c.get("db");
   const { name, parentId } = await c.req.json();
-  const folderId = parentId || await getSharedFolderId(db);
+  const folderId = parentId || await sharedFolderId(db, user);
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.createFolder(c.env, db, accountId, folderId, name);
@@ -654,7 +651,7 @@ files.put('/:fileId/content', async (c) => {
 
   const db = c.get("db");
   const fileId = c.req.param('fileId');
-  const accountId = await resolveFileOwnerAccountId(c, db, fileId);
+  const accountId = await resolveFileOwnerAccountId(c, db, fileId, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const body = await c.req.text();
@@ -679,7 +676,7 @@ files.patch('/:fileId', async (c) => {
   const db = c.get("db");
   const fileId = c.req.param('fileId');
   const { name } = await c.req.json();
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.renameFile(c.env, db, accountId, fileId, name);
@@ -698,7 +695,7 @@ files.delete('/:fileId', async (c) => {
   const fileId = c.req.param('fileId');
 
   try {
-    const accountId = await resolveFileOwnerAccountId(c, db, fileId);
+    const accountId = await resolveFileOwnerAccountId(c, db, fileId, user);
     if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
     const fileInfo = await drive.getFileInfo(c.env, db, accountId, fileId);
@@ -759,7 +756,7 @@ files.post('/:fileId/move', async (c) => {
   const db = c.get("db");
   const fileId = c.req.param('fileId');
   const { newParentId, oldParentId } = await c.req.json();
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   // Get actual parent if oldParentId not provided
@@ -770,7 +767,7 @@ files.post('/:fileId/move', async (c) => {
   }
 
   // Fallback to shared folder if newParentId not provided
-  const addParent = newParentId || await getSharedFolderId(db);
+  const addParent = newParentId || await sharedFolderId(db, user);
   if (!addParent) return c.json({ error: 'No destination folder' }, 400);
 
   const result = await drive.moveFile(c.env, db, accountId, fileId, addParent, removeParent);
@@ -788,7 +785,7 @@ files.post('/:fileId/copy', async (c) => {
   const db = c.get("db");
   const fileId = c.req.param('fileId');
   const { destinationId } = await c.req.json();
-  const accountId = await getPrimaryAccountId(db);
+  const accountId = await getPrimaryAccountId(db, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.copyFile(c.env, db, accountId, fileId, destinationId);
@@ -867,11 +864,11 @@ files.post('/:fileId/transfer-owner', async (c) => {
   if (owner) {
     sourceAccountId = owner.account_id;
   } else {
-    const primaryId = await getPrimaryAccountId(db);
+    const primaryId = await getPrimaryAccountId(db, user);
     if (!primaryId) return c.json({ error: 'No primary account set' }, 400);
     const ownerEmail = await drive.getFileOwnerEmail(c.env, db, primaryId, fileId);
     if (ownerEmail) {
-      const matched = await db.prepare('SELECT id FROM accounts WHERE email = ?').bind(ownerEmail).first();
+      const matched = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE email = ?')).bind(ownerEmail).first();
       if (matched) sourceAccountId = matched.id;
     }
     if (!sourceAccountId) sourceAccountId = primaryId;
@@ -881,7 +878,7 @@ files.post('/:fileId/transfer-owner', async (c) => {
 
   // Get file info including parent folder
   const fileInfo = await drive.getFileInfo(c.env, db, sourceAccountId, fileId);
-  const sharedFolderId = await getSharedFolderId(db);
+  const sharedFolderId = await sharedFolderId(db, user);
   const actualParent = fileInfo.parents?.[0] || null;
   let parentFolder = actualParent || sharedFolderId;
 

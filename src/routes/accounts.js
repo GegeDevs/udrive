@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { getStorageQuota, shareFolder, cleanAllFiles, findSharedFolderOwner, cleanSharedFolderContents } from '../services/google-drive.js';
 import { mapWithConcurrency, getConcurrencyLimit } from '../services/concurrency.js';
-import { requireAuth, requirePermission } from '../middleware/auth.js';
+import { requireAuth, requirePermission, scoped, driveOwnerId } from '../middleware/auth.js';
+import { getSharedFolderId } from '../services/shared-folder.js';
 import { logActivity, logSystem } from '../services/logger.js';
 
 const accounts = new Hono();
@@ -67,18 +68,19 @@ accounts.post('/import-rclone/import', async (c) => {
   if (!accs || !Array.isArray(accs) || accs.length === 0) return c.json({ error: 'No accounts provided' }, 400);
 
   const imported = [];
-  const folderSetting = await db.prepare("SELECT value FROM settings WHERE key = 'shared_folder_id'").first();
-  const primary = await db.prepare('SELECT id FROM accounts WHERE is_primary = 1').first();
+  const folderSetting = { value: await getSharedFolderId(db, user) };
+  const primary = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
+  const ownerId = driveOwnerId(user);
 
   for (const acc of accs) {
-    const existing = await db.prepare('SELECT id FROM accounts WHERE email = ?').bind(acc.email || acc.name).first();
+    const existing = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE email = ?')).bind(acc.email || acc.name).first();
     if (existing) continue;
 
-    const countRow = await db.prepare('SELECT COUNT(*) as count FROM accounts').first();
+    const countRow = await db.prepare(scoped(user, 'SELECT COUNT(*) as count FROM accounts')).first();
     const isPrimary = countRow.count === 0 ? 1 : 0;
 
-    await db.prepare('INSERT INTO accounts (email, display_name, access_token, refresh_token, token_expiry, is_primary) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(acc.email || acc.name, acc.name, acc.access_token, acc.refresh_token, acc.token_expiry, isPrimary).run();
+    await db.prepare('INSERT INTO accounts (email, display_name, access_token, refresh_token, token_expiry, is_primary, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(acc.email || acc.name, acc.name, acc.access_token, acc.refresh_token, acc.token_expiry, isPrimary, ownerId).run();
 
     if (folderSetting?.value && !isPrimary && primary) {
       try { await shareFolder(c.env, db, primary.id, folderSetting.value, acc.email || acc.name); } catch {}
@@ -101,7 +103,7 @@ accounts.post('/export-rclone', async (c) => {
   if (!accountIds || !Array.isArray(accountIds) || accountIds.length === 0) return c.json({ error: 'No accounts selected' }, 400);
 
   const placeholders = accountIds.map(() => '?').join(',');
-  const { results } = await db.prepare(`SELECT * FROM accounts WHERE id IN (${placeholders})`).bind(...accountIds).all();
+  const { results } = await db.prepare(scoped(user, `SELECT * FROM accounts WHERE id IN (${placeholders})`)).bind(...accountIds).all();
   if (results.length === 0) return c.json({ error: 'No accounts found' }, 404);
 
   let config = '';
@@ -140,8 +142,7 @@ accounts.post('/clean-all', async (c) => {
   // Scope is based on who owns the shared folder:
   // - the owner account only has the files INSIDE the shared folder deleted
   // - every other account has ALL of its files deleted
-  const folderRow = await db.prepare("SELECT value FROM settings WHERE key = 'shared_folder_id'").first();
-  const sharedFolderId = folderRow?.value?.trim();
+  const sharedFolderId = (await getSharedFolderId(db, user))?.trim();
   if (!sharedFolderId) {
     return c.json({ error: 'Shared folder ID is not set. Configure it in Settings first.' }, 400);
   }
@@ -155,14 +156,14 @@ accounts.post('/clean-all', async (c) => {
   // account when it cannot be determined so its personal files stay safe.
   let ownerAccountId = await findSharedFolderOwner(c.env, db, sharedFolderId);
   if (!ownerAccountId) {
-    const primary = await db.prepare('SELECT id FROM accounts WHERE is_primary = 1').first();
+    const primary = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
     if (primary) ownerAccountId = primary.id;
   }
   const ownerAcc = ownerAccountId
-    ? await db.prepare('SELECT email FROM accounts WHERE id = ?').bind(ownerAccountId).first()
+    ? await db.prepare(scoped(user, 'SELECT email FROM accounts WHERE id = ?')).bind(ownerAccountId).first()
     : null;
 
-  const { results: accounts } = await db.prepare('SELECT id, email FROM accounts ORDER BY created_at ASC').all();
+  const { results: accounts } = await db.prepare(scoped(user, 'SELECT id, email FROM accounts ORDER BY created_at ASC')).all();
   let totalDeleted = 0;
   let totalFailed = 0;
   const allErrors = [];
@@ -245,9 +246,9 @@ accounts.get('/', async (c) => {
   const db = c.get("db");
 
   // Auto-assign colors
-  const { results: noColor } = await db.prepare("SELECT id FROM accounts WHERE card_color = '' OR card_color IS NULL").all();
+  const { results: noColor } = await db.prepare(scoped(user, "SELECT id FROM accounts WHERE card_color = '' OR card_color IS NULL")).all();
   if (noColor.length > 0) {
-    const { results: usedRows } = await db.prepare("SELECT card_color FROM accounts WHERE card_color != '' AND card_color IS NOT NULL").all();
+    const { results: usedRows } = await db.prepare(scoped(user, "SELECT card_color FROM accounts WHERE card_color != '' AND card_color IS NOT NULL")).all();
     const usedColors = usedRows.map(r => r.card_color);
     const available = CARD_COLORS.filter(c => !usedColors.includes(c));
 
@@ -263,7 +264,7 @@ accounts.get('/', async (c) => {
     }
   }
 
-  const { results } = await db.prepare('SELECT id, email, display_name, is_primary, storage_limit, storage_used, file_count, card_color, created_at FROM accounts ORDER BY is_primary DESC, created_at ASC').all();
+  const { results } = await db.prepare(scoped(user, 'SELECT id, email, display_name, is_primary, storage_limit, storage_used, file_count, card_color, created_at, updated_at, last_error, last_error_at FROM accounts ORDER BY is_primary DESC, created_at ASC')).all();
 
   const canViewEmail = user.role === 'master' || user.permissions.includes('accounts:view_email');
   const filtered = results.map(acc => {
@@ -288,10 +289,11 @@ accounts.patch('/:id/color', async (c) => {
   const { color } = await c.req.json();
   if (!color) return c.json({ error: 'No color provided' }, 400);
 
-  const existing = await db.prepare('SELECT id FROM accounts WHERE card_color = ? AND id != ?').bind(color, id).first();
+  const existing = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE card_color = ? AND id != ?')).bind(color, id).first();
   if (existing) return c.json({ error: 'Color already in use' }, 409);
 
-  await db.prepare('UPDATE accounts SET card_color = ? WHERE id = ?').bind(color, id).run();
+  const upd = await db.prepare(scoped(user, 'UPDATE accounts SET card_color = ? WHERE id = ?')).bind(color, id).run();
+  if (!upd.meta.changes) return c.json({ error: 'Account not found' }, 404);
   return c.json({ success: true });
 });
 
@@ -304,7 +306,8 @@ accounts.delete('/:id', async (c) => {
 
   const db = c.get("db");
   const id = c.req.param('id');
-  await db.prepare('DELETE FROM accounts WHERE id = ?').bind(id).run();
+  const del = await db.prepare(scoped(user, 'DELETE FROM accounts WHERE id = ?')).bind(id).run();
+  if (!del.meta.changes) return c.json({ error: 'Account not found' }, 404);
   return c.json({ success: true });
 });
 
@@ -317,18 +320,20 @@ accounts.post('/:id/primary', async (c) => {
 
   const db = c.get("db");
   const id = c.req.param('id');
-  await db.prepare('UPDATE accounts SET is_primary = 0').run();
-  await db.prepare('UPDATE accounts SET is_primary = 1 WHERE id = ?').bind(id).run();
+  const target = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE id = ?')).bind(id).first();
+  if (!target) return c.json({ error: 'Account not found' }, 404);
+  await db.prepare(scoped(user, 'UPDATE accounts SET is_primary = 0')).run();
+  await db.prepare(scoped(user, 'UPDATE accounts SET is_primary = 1 WHERE id = ?')).bind(id).run();
 
   // Auto-share shared folder from new primary to all other accounts
-  const folderRow = await db.prepare("SELECT value FROM settings WHERE key = 'shared_folder_id'").first();
-  if (folderRow?.value) {
-    const { results: nonPrimary } = await db.prepare('SELECT id, email FROM accounts WHERE is_primary = 0').all();
+  const sharedFolderId = await getSharedFolderId(db, user);
+  if (sharedFolderId) {
+    const { results: nonPrimary } = await db.prepare(scoped(user, 'SELECT id, email FROM accounts WHERE is_primary = 0')).all();
     for (const acc of nonPrimary) {
-      try { await shareFolder(c.env, db, parseInt(id), folderRow.value, acc.email); } catch {}
+      try { await shareFolder(c.env, db, parseInt(id), sharedFolderId, acc.email); } catch {}
     }
     if (nonPrimary.length > 0) {
-      await logSystem(db, 'info', 'Auto-shared folder from new primary', `primary: ${id}, folder: ${folderRow.value}, accounts: ${nonPrimary.length}`);
+      await logSystem(db, 'info', 'Auto-shared folder from new primary', `primary: ${id}, folder: ${sharedFolderId}, accounts: ${nonPrimary.length}`);
     }
   }
 
@@ -344,10 +349,17 @@ accounts.get('/:id/storage', async (c) => {
 
   const db = c.get("db");
   const id = c.req.param('id');
-  const quota = await getStorageQuota(c.env, db, parseInt(id));
-  await db.prepare("UPDATE accounts SET storage_limit = ?, storage_used = ?, file_count = ?, updated_at = datetime('now') WHERE id = ?")
-    .bind(quota.limit, quota.used, quota.fileCount, id).run();
-  return c.json(quota);
+  try {
+    const quota = await getStorageQuota(c.env, db, parseInt(id));
+    const upd = await db.prepare(scoped(user, "UPDATE accounts SET storage_limit = ?, storage_used = ?, file_count = ?, updated_at = datetime('now'), last_error = NULL, last_error_at = NULL WHERE id = ?"))
+      .bind(quota.limit, quota.used, quota.fileCount, id).run();
+    if (!upd.meta.changes) return c.json({ error: 'Account not found' }, 404);
+    return c.json(quota);
+  } catch (e) {
+    await db.prepare(scoped(user, "UPDATE accounts SET last_error = ?, last_error_at = datetime('now') WHERE id = ?"))
+      .bind(String(e?.message || e), id).run();
+    throw e;
+  }
 });
 
 export default accounts;

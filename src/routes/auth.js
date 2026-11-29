@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
 import { getStorageQuota, shareFolder } from '../services/google-drive.js';
+import { scoped, driveOwnerId } from '../middleware/auth.js';
+import { getSharedFolderId } from '../services/shared-folder.js';
 
 const CARD_COLORS = [
   '#4285F4', '#EA4335', '#FBBC04', '#34A853', '#FF6D01',
@@ -43,6 +45,7 @@ auth.get('/login', async (c) => {
 auth.get('/callback', async (c) => {
   const env = c.env;
   const db = c.get("db");
+  const user = c.get("user");
   const code = c.req.query('code');
   if (!code) return c.json({ error: 'No code provided' }, 400);
 
@@ -69,34 +72,35 @@ auth.get('/callback', async (c) => {
   const userInfo = await userInfoRes.json();
 
   const tokenExpiry = Date.now() + (tokens.expires_in * 1000);
-  const existing = await db.prepare('SELECT id FROM accounts WHERE email = ?').bind(userInfo.email).first();
+  const existing = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE email = ?')).bind(userInfo.email).first();
 
   if (existing) {
-    await db.prepare("UPDATE accounts SET access_token = ?, refresh_token = ?, token_expiry = ?, display_name = ?, updated_at = datetime('now') WHERE email = ?")
+    await db.prepare(scoped(user, "UPDATE accounts SET access_token = ?, refresh_token = ?, token_expiry = ?, display_name = ?, updated_at = datetime('now') WHERE email = ?"))
       .bind(tokens.access_token, tokens.refresh_token, tokenExpiry, userInfo.name, userInfo.email).run();
   } else {
-    const countRow = await db.prepare('SELECT COUNT(*) as count FROM accounts').first();
+    const countRow = await db.prepare(scoped(user, 'SELECT COUNT(*) as count FROM accounts')).first();
     const isPrimary = countRow.count === 0 ? 1 : 0;
 
-    const { results: usedRows } = await db.prepare("SELECT card_color FROM accounts WHERE card_color != '' AND card_color IS NOT NULL").all();
+    const { results: usedRows } = await db.prepare(scoped(user, "SELECT card_color FROM accounts WHERE card_color != '' AND card_color IS NOT NULL")).all();
     const usedColors = usedRows.map(r => r.card_color);
     const cardColor = getUniqueColor(usedColors);
 
-    await db.prepare('INSERT INTO accounts (email, display_name, access_token, refresh_token, token_expiry, is_primary, card_color) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(userInfo.email, userInfo.name, tokens.access_token, tokens.refresh_token, tokenExpiry, isPrimary, cardColor).run();
+    await db.prepare('INSERT INTO accounts (email, display_name, access_token, refresh_token, token_expiry, is_primary, card_color, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(userInfo.email, userInfo.name, tokens.access_token, tokens.refresh_token, tokenExpiry, isPrimary, cardColor, driveOwnerId(user) ?? 1).run();
 
     // Auto-share folder
-    const folderSetting = await db.prepare("SELECT value FROM settings WHERE key = 'shared_folder_id'").first();
-    if (folderSetting?.value && !isPrimary) {
-      const primary = await db.prepare('SELECT id FROM accounts WHERE is_primary = 1').first();
+    const folderId = await getSharedFolderId(db, user);
+    if (folderId && !isPrimary) {
+      const primary = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
       if (primary) {
-        try { await shareFolder(env, db, primary.id, folderSetting.value, userInfo.email); } catch {}
+        try { await shareFolder(env, db, primary.id, folderId, userInfo.email); } catch {}
       }
     }
   }
 
   // Update storage quota
-  const account = await db.prepare('SELECT * FROM accounts WHERE email = ?').bind(userInfo.email).first();
+  const account = await db.prepare(scoped(user, 'SELECT * FROM accounts WHERE email = ?')).bind(userInfo.email).first();
+  if (!account) return c.json({ error: 'Account not found in your scope' }, 400);
   try {
     const quota = await getStorageQuota(env, db, account.id);
     await db.prepare('UPDATE accounts SET storage_limit = ?, storage_used = ? WHERE id = ?').bind(quota.limit, quota.used, account.id).run();

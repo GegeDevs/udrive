@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { showToast } from '../components/toast.js';
+import { getCurrentUser } from '../auth-state.js';
 
 const PERMISSION_GROUPS = [
   {
@@ -184,9 +185,16 @@ export function renderUsersPage() {
     <div id="add-user-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div class="bg-white dark:bg-gray-800 rounded-xl shadow-2xl w-full max-w-md mx-4 max-h-[90vh] flex flex-col">
         <div class="p-5 border-b border-gray-200 dark:border-gray-700">
-          <h3 class="text-lg font-semibold">Add Slave User</h3>
+          <h3 class="text-lg font-semibold" id="add-user-title">Add Slave User</h3>
         </div>
         <div class="flex-1 overflow-auto p-5 space-y-4">
+          <div id="new-user-role-row" class="hidden">
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Role</label>
+            <select id="new-user-role" class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm">
+              <option value="slave">Slave</option>
+              <option value="master">Master Tier 2 (own drive database)</option>
+            </select>
+          </div>
           <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Username</label>
             <input type="text" id="new-user-username" class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
@@ -227,6 +235,17 @@ export function renderUsersPage() {
   const newPermsContainer = main.querySelector('#new-user-perms');
   bindPermissionGroupEvents(newPermsContainer, 'new');
 
+  // Hanya Tier 1 yang boleh membuat Master Tier 2
+  const me = getCurrentUser();
+  if (me?.role === 'master' && me?.parent_id == null) {
+    main.querySelector('#new-user-role-row').classList.remove('hidden');
+    main.querySelector('#new-user-role').addEventListener('change', (e) => {
+      const isMaster = e.target.value === 'master';
+      main.querySelector('#add-user-title').textContent = isMaster ? 'Add Master Tier 2' : 'Add Slave User';
+      newPermsContainer.classList.toggle('hidden', isMaster);
+    });
+  }
+
   loadUsers();
 
   main.querySelector('#btn-add-user').addEventListener('click', () => {
@@ -248,7 +267,8 @@ export function renderUsersPage() {
     }
 
     try {
-      await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, permissions }) });
+      const role = document.getElementById('new-user-role')?.value || 'slave';
+      await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, permissions, role }) });
       showToast('User created', 'success');
       document.getElementById('add-user-modal').classList.add('hidden');
       document.getElementById('new-user-username').value = '';
@@ -281,7 +301,7 @@ async function loadUsers() {
               </div>
               <div class="flex-1 min-w-0">
                 <p class="font-medium text-sm truncate">${escapeHtml(user.username)}</p>
-                <p class="text-xs text-gray-500 dark:text-gray-400 capitalize">${user.role}</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">${user.tier === 1 ? 'Master Tier 1' : user.tier === 2 ? 'Master Tier 2' : 'Slave'}</p>
               </div>
             </div>
             ${user.role === 'slave' ? `

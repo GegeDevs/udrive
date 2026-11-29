@@ -7,12 +7,14 @@ const webdav = new Hono();
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const PROPFIND_CAP = 1000;
 
-async function getSharedFolderId(db) {
+import { scoped } from '../middleware/auth.js';
+
+async function getSharedFolderId(db, user) {
   const row = await db.prepare("SELECT value FROM settings WHERE key = 'shared_folder_id'").first();
   return row?.value || null;
 }
-async function getPrimaryAccountId(db) {
-  const row = await db.prepare('SELECT id FROM accounts WHERE is_primary = 1').first();
+async function getPrimaryAccountId(db, user) {
+  const row = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
   return row?.id || null;
 }
 
@@ -82,8 +84,9 @@ webdav.use('*', async (c, next) => {
 
 async function getRoot(c) {
   const db = c.get('db');
-  const rootId = await getSharedFolderId(db);
-  const accountId = await getPrimaryAccountId(db);
+  const user = c.get('user');
+  const rootId = await getSharedFolderId(db, user);
+  const accountId = await getPrimaryAccountId(db, user);
   if (!rootId || !accountId) return null;
   return { env: c.env, db, rootId, accountId };
 }

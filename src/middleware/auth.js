@@ -43,11 +43,12 @@ export async function authenticate(db, request) {
     return null;
   }
 
-  const user = await db.prepare('SELECT id, username, role FROM users WHERE id = ?').bind(session.user_id).first();
+  const user = await db.prepare('SELECT id, username, role, parent_id FROM users WHERE id = ?').bind(session.user_id).first();
   if (!user) return null;
 
   if (user.role === 'master') {
-    user.permissions = ALL_PERMISSIONS;
+    // Tier 1 (tanpa induk) memegang semua izin; Tier 2 kehilangan izin yang menyangkut seluruh aplikasi
+    user.permissions = user.parent_id == null ? ALL_PERMISSIONS : ALL_PERMISSIONS.filter(p => !GLOBAL_ONLY_PERMISSIONS.includes(p));
   } else {
     const { results } = await db.prepare('SELECT permission FROM user_permissions WHERE user_id = ?').bind(user.id).all();
     user.permissions = results.map(r => r.permission);
@@ -56,19 +57,78 @@ export async function authenticate(db, request) {
   return user;
 }
 
+// Izin yang hanya berlaku untuk Tier 1 (menyangkut data seluruh tier)
+const GLOBAL_ONLY_PERMISSIONS = [
+  'settings:keepalive', 'settings:database',
+  'admin:view_activity', 'admin:view_logs', 'admin:manage_api'
+];
+
+// Baris yang dibuat user (share, share-link): Tier2 hanya melihat miliknya.
+// Mengembalikan [sql, args] untuk disisipkan ke query.
+export function createdFilter(user) {
+  if (user?.parent_id) return ['WHERE created_by = ?', [user.id]];
+  return ['', []];
+}
+
+// id database drive yang boleh dilihat user: null = semua (Tier 1), angka = owner itu saja
+export function accountScope(user) {
+  if (!user) return null;
+  if (user.role === 'master') return user.parent_id == null ? null : user.id;
+  return user.parent_id ?? 1;
+}
+
+// id pemilik database drive milik user sendiri (owner_id akun + kunci settings per pemilik)
+// Predikat WHERE untuk baris yang menunjuk akun drive (mis. shared_files).
+// Tier 1/system -> '1=1' (tanpa penyaringan).
+export function scopePredicate(user, column = 'account_id') {
+  const owner = accountScope(user);
+  if (owner == null) return ['1=1', []];
+  return [`${column} IN (SELECT id FROM accounts WHERE owner_id = ?)`, [owner]];
+}
+
+export function driveOwnerId(user) {
+  if (!user) return null;
+  return user.role === 'master' ? user.id : (user.parent_id ?? 1);
+}
+
+// Sisipkan filter owner_id ke query accounts. Aman karena angka disisipkan langsung (bukan param).
+export function scoped(user, sql) {
+  const owner = accountScope(user);
+  if (owner == null) return sql;
+  const id = Number(owner);
+  if (/\bWHERE\b/i.test(sql)) return sql.replace(/\bWHERE\b/i, `WHERE owner_id = ${id} AND`);
+  const i = sql.search(/\b(ORDER BY|GROUP BY|LIMIT|HAVING)\b/i);
+  return i < 0 ? `${sql} WHERE owner_id = ${id}` : `${sql.slice(0, i)}WHERE owner_id = ${id} ${sql.slice(i)}`;
+}
+
+// Semua id user dalam subpohon root (root sendiri + keturunannya)
+export async function subtreeIds(db, rootId) {
+  const { results } = await db.prepare(
+    `WITH RECURSIVE sub(id) AS (SELECT ? UNION SELECT u.id FROM users u JOIN sub ON u.parent_id = sub.id)
+     SELECT id FROM sub`
+  ).bind(rootId).all();
+  return results.map(r => r.id);
+}
+
 export function requireAuth(c, user) {
   if (!user) return c.json({ error: 'Authentication required' }, 401);
   return null;
 }
 
+// Hanya Tier 1 (master tanpa induk)
 export function requireMaster(c, user) {
+  if (!user || user.role !== 'master' || user.parent_id != null) return c.json({ error: 'Master access required' }, 403);
+  return null;
+}
+
+// Master tier mana pun (Tier 1 maupun Tier 2)
+export function requireAnyMaster(c, user) {
   if (!user || user.role !== 'master') return c.json({ error: 'Master access required' }, 403);
   return null;
 }
 
 export function requirePermission(c, user, perm) {
   if (!user) return c.json({ error: 'Authentication required' }, 401);
-  if (user.role === 'master') return null;
   if (user.permissions.includes(perm)) return null;
   return c.json({ error: `Permission denied: ${perm}` }, 403);
 }

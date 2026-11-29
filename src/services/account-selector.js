@@ -1,6 +1,8 @@
-export async function selectAccount(db, fileSize) {
+import { scoped } from '../middleware/auth.js';
+
+export async function selectAccount(db, fileSize, user = null) {
   const { results } = await db.prepare(
-    'SELECT * FROM accounts WHERE is_primary = 0 ORDER BY (storage_limit - storage_used) DESC'
+    scoped(user, 'SELECT * FROM accounts WHERE is_primary = 0 ORDER BY (storage_limit - storage_used) DESC')
   ).all();
 
   for (const account of results) {
@@ -13,7 +15,7 @@ export async function selectAccount(db, fileSize) {
   return null;
 }
 
-export async function selectShareAccount(db, fileSize) {
+export async function selectShareAccount(db, fileSize, user = null) {
   const setting = await db.prepare("SELECT value FROM settings WHERE key = 'share_allowed_accounts'").first();
   let allowedIds = null;
   if (setting?.value) {
@@ -26,7 +28,7 @@ export async function selectShareAccount(db, fileSize) {
   }
 
   const { results } = await db.prepare(
-    'SELECT * FROM accounts ORDER BY (storage_limit - storage_used) DESC'
+    scoped(user, 'SELECT * FROM accounts ORDER BY (storage_limit - storage_used) DESC')
   ).all();
 
   for (const account of results) {
