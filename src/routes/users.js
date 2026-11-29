@@ -47,6 +47,7 @@ users.post('/login', async (c) => {
 
   const valid = await verifyPassword(password, user.password_hash);
   if (!valid) return c.json({ error: 'Invalid credentials' }, 401);
+  if (user.disabled) return c.json({ error: 'Account disabled' }, 403);
 
   const session = await createSession(db, user.id);
 
@@ -87,7 +88,7 @@ users.get('/', async (c) => {
   const ids = await subtreeIds(db, user.id);
   const placeholders = ids.map(() => '?').join(',');
   const { results } = await db.prepare(
-    `SELECT id, username, role, parent_id, session_timeout_hours, created_at FROM users WHERE id IN (${placeholders}) ORDER BY role DESC, created_at ASC`
+    `SELECT id, username, role, disabled, parent_id, session_timeout_hours, created_at FROM users WHERE id IN (${placeholders}) ORDER BY role DESC, created_at ASC`
   ).bind(...ids).all();
 
   for (const u of results) {
@@ -245,6 +246,52 @@ users.patch('/:id/password', async (c) => {
   const hash = await hashPassword(password);
   await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(hash, id).run();
   await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
+  return c.json({ success: true });
+});
+
+// Ganti username (harus dalam subpohon, unik)
+users.patch('/:id/username', async (c) => {
+  const user = c.get('user');
+  let err = requireAuth(c, user);
+  if (err) return err;
+  err = requireAnyMaster(c, user);
+  if (err) return err;
+
+  const db = c.get("db");
+  const id = Number(c.req.param('id'));
+  if (!(await inMySubtree(db, user, id))) return c.json({ error: 'User not found' }, 404);
+  const { username } = await c.req.json();
+  if (!username || !username.trim()) return c.json({ error: 'Username required' }, 400);
+
+  const target = await db.prepare('SELECT id FROM users WHERE id = ?').bind(id).first();
+  if (!target) return c.json({ error: 'User not found' }, 404);
+  const existing = await db.prepare('SELECT id FROM users WHERE username = ? AND id != ?').bind(username, id).first();
+  if (existing) return c.json({ error: 'Username already exists' }, 409);
+
+  await db.prepare('UPDATE users SET username = ? WHERE id = ?').bind(username, id).run();
+  return c.json({ success: true });
+});
+
+// Disable/enable user: disable = langsung cabut semua sesinya
+users.patch('/:id/status', async (c) => {
+  const user = c.get('user');
+  let err = requireAuth(c, user);
+  if (err) return err;
+  err = requireAnyMaster(c, user);
+  if (err) return err;
+
+  const db = c.get("db");
+  const id = Number(c.req.param('id'));
+  const { disabled } = await c.req.json();
+  if (id === user.id && disabled) return c.json({ error: 'Cannot disable your own account' }, 400);
+  if (!(await inMySubtree(db, user, id))) return c.json({ error: 'User not found' }, 404);
+
+  const target = await db.prepare('SELECT parent_id FROM users WHERE id = ?').bind(id).first();
+  if (!target) return c.json({ error: 'User not found' }, 404);
+  if (target.parent_id == null && disabled) return c.json({ error: 'Cannot disable Tier 1 master' }, 400);
+
+  await db.prepare('UPDATE users SET disabled = ? WHERE id = ?').bind(disabled ? 1 : 0, id).run();
+  if (disabled) await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
   return c.json({ success: true });
 });
 

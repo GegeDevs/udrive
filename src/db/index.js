@@ -44,6 +44,7 @@ export async function initDB(db) {
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'slave',
+      disabled INTEGER NOT NULL DEFAULT 0,
       session_timeout_hours INTEGER DEFAULT 24,
       created_at TEXT DEFAULT (datetime('now'))
     );
@@ -172,6 +173,7 @@ export async function initDB(db) {
   // Migrations for existing databases
   try { await db.prepare('SELECT card_color FROM accounts LIMIT 0').all(); } catch { db.exec("ALTER TABLE accounts ADD COLUMN card_color TEXT DEFAULT ''"); }
   try { await db.prepare('SELECT session_timeout_hours FROM users LIMIT 0').all(); } catch { db.exec("ALTER TABLE users ADD COLUMN session_timeout_hours INTEGER DEFAULT 24"); }
+  try { await db.prepare('SELECT disabled FROM users LIMIT 0').all(); } catch { db.exec('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0'); }
   try { await db.prepare('SELECT file_count FROM accounts LIMIT 0').all(); } catch { db.exec("ALTER TABLE accounts ADD COLUMN file_count INTEGER DEFAULT 0"); }
   try { await db.prepare('SELECT last_error FROM accounts LIMIT 0').all(); } catch { db.exec('ALTER TABLE accounts ADD COLUMN last_error TEXT'); }
   try { await db.prepare('SELECT last_error_at FROM accounts LIMIT 0').all(); } catch { db.exec('ALTER TABLE accounts ADD COLUMN last_error_at TEXT'); }

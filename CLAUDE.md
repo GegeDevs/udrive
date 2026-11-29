@@ -40,7 +40,7 @@ Production: access via `localhost:3000`.
 - `src/routes/files.js` — File CRUD with per-action permission checks, trash/restore, thumbnail proxy, video range requests, transfer ownership, download tokens
 - `src/routes/accounts.js` — Account management, card colors, rclone import/export
 - `src/routes/settings.js` — Key-value settings, keep-alive trigger, database export/import
-- `src/routes/users.js` — User CRUD, login/logout, permissions, session timeout, password change
+- `src/routes/users.js` — User CRUD, login/logout, permissions, session timeout, password change, ganti username (`PATCH /:id/username`), disable/enable (`PATCH /:id/status` — disable cabut sesi; login user disabled ditolak 403; tidak boleh disable diri sendiri/Tier 1)
 - `src/routes/activity.js` — Activity log listing with filters
 - `src/routes/logs.js` — System log listing with filters
 - `src/routes/share.js` — Public file share routes and admin share management
@@ -57,7 +57,7 @@ Production: access via `localhost:3000`.
 - `client/pages/accounts.js` — Account cards (colored grid), rclone import/export, color picker
 - `client/pages/settings.js` — Shared folder ID, theme, timezone, time format, keep-alive, logging toggles, download speed, database download/upload, logout
 - `client/pages/trash.js` — Trashed files from all accounts
-- `client/pages/users.js` — User management (master only): collapsible permission groups per page
+- `client/pages/users.js` — User management (master only): collapsible permission groups per page; aksi per kartu (slave: izin, timeout, rename, sandi, disable/enable, hapus; master: rename, sandi, disable/enable, hapus — Tier 1 tak bisa dihapus/disable, tak bisa disable diri sendiri)
 - `client/pages/activity.js` — Activity log viewer with filters
 - `client/pages/logs.js` — System log viewer with filters
 - `client/pages/transfer.js` — Transfer page: full list of uploads/downloads/transfers with controls

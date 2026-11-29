@@ -291,6 +291,22 @@ async function loadUsers() {
     const users = await api('/api/users');
     document.getElementById('users-count').textContent = `(${users.length})`;
 
+    const me = getCurrentUser();
+    const iconBtn = (cls, icon, user, title) => `
+      <button class="${cls} btn-icon hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" data-id="${user.id}" data-username="${escapeHtml(user.username)}" title="${title}">
+        <span class="material-icons-outlined text-base">${icon}</span>
+      </button>`;
+    // nonaktifkan diri sendiri = kunci keluar sendiri, jadi disembunyikan
+    const toggleBtn = (user) => user.id === me?.id ? '' : `
+      <button class="btn-toggle-user btn-icon hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors ${user.disabled ? 'text-green-500' : 'text-gray-400'}" data-id="${user.id}" data-disabled="${user.disabled ? 1 : 0}" data-username="${escapeHtml(user.username)}" title="${user.disabled ? 'Enable user' : 'Disable user'}">
+        <span class="material-icons-outlined text-base">${user.disabled ? 'person_check' : 'person_off'}</span>
+      </button>`;
+    // Tier 1 = akar instance, tak bisa dihapus
+    const deleteBtn = (user) => user.tier === 1 ? '' : `
+      <button class="btn-delete-user btn-icon hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500 transition-colors" data-id="${user.id}" data-username="${escapeHtml(user.username)}" title="Delete user">
+        <span class="material-icons-outlined text-base">delete</span>
+      </button>`;
+
     container.innerHTML = `
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
         ${users.map(user => `
@@ -301,7 +317,7 @@ async function loadUsers() {
               </div>
               <div class="flex-1 min-w-0">
                 <p class="font-medium text-sm truncate">${escapeHtml(user.username)}</p>
-                <p class="text-xs text-gray-500 dark:text-gray-400">${user.tier === 1 ? 'Master Tier 1' : user.tier === 2 ? 'Master Tier 2' : 'Slave'}</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">${user.tier === 1 ? 'Master Tier 1' : user.tier === 2 ? 'Master Tier 2' : 'Slave'}${user.disabled ? ' <span class="text-red-500 font-medium">· Disabled</span>' : ''}</p>
               </div>
             </div>
             ${user.role === 'slave' ? `
@@ -316,18 +332,24 @@ async function loadUsers() {
                 </button>
               </div>
               <div class="flex items-center gap-2 mt-auto">
-                <button class="btn-chip" data-id="${user.id}" data-username="${escapeHtml(user.username)}">
+                <button class="btn-chip btn-edit-perms" data-id="${user.id}" data-username="${escapeHtml(user.username)}">
                   Edit Permissions
                 </button>
-                <button class="btn-change-pw btn-icon hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" data-id="${user.id}" title="Change password">
-                  <span class="material-icons-outlined text-base">key</span>
-                </button>
-                <button class="btn-delete-user btn-icon hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500 transition-colors ml-auto" data-id="${user.id}" title="Delete user">
-                  <span class="material-icons-outlined text-base">delete</span>
-                </button>
+                <span class="flex-1"></span>
+                ${iconBtn('btn-rename', 'edit', user, 'Change username')}
+                ${iconBtn('btn-change-pw', 'key', user, 'Change password')}
+                ${toggleBtn(user)}
+                ${deleteBtn(user)}
               </div>
             ` : `
-              <div class="text-xs text-gray-500 dark:text-gray-400">Full access</div>
+              <div class="text-xs text-gray-500 dark:text-gray-400 mb-3">Full access</div>
+              <div class="flex items-center gap-2 mt-auto">
+                <span class="flex-1"></span>
+                ${iconBtn('btn-rename', 'edit', user, 'Change username')}
+                ${iconBtn('btn-change-pw', 'key', user, 'Change password')}
+                ${toggleBtn(user)}
+                ${deleteBtn(user)}
+              </div>
             `}
           </div>
         `).join('')}
@@ -344,6 +366,42 @@ async function loadUsers() {
         try {
           await api(`/api/users/${btn.dataset.id}`, { method: 'DELETE' });
           showToast('User deleted', 'success');
+          loadUsers();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+
+    container.querySelectorAll('.btn-rename').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const username = prompt('New username:', btn.dataset.username);
+        if (!username || !username.trim() || username.trim() === btn.dataset.username) return;
+
+        try {
+          await api(`/api/users/${btn.dataset.id}/username`, {
+            method: 'PATCH',
+            body: JSON.stringify({ username: username.trim() })
+          });
+          showToast('Username changed', 'success');
+          loadUsers();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+
+    container.querySelectorAll('.btn-toggle-user').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const disabling = btn.dataset.disabled === '0';
+        if (disabling && !confirm(`Disable ${btn.dataset.username}? Their sessions will be revoked immediately.`)) return;
+
+        try {
+          await api(`/api/users/${btn.dataset.id}/status`, {
+            method: 'PATCH',
+            body: JSON.stringify({ disabled: disabling ? 1 : 0 })
+          });
+          showToast(disabling ? 'User disabled' : 'User enabled', 'success');
           loadUsers();
         } catch (err) {
           showToast(err.message, 'error');
@@ -435,5 +493,6 @@ async function openEditPerms(userId, username) {
 function escapeHtml(str) {
   const div = document.createElement('div');
   div.textContent = str || '';
-  return div.innerHTML;
+  // ikut escape kutip karena dipakai juga di dalam atribut data-*
+  return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }

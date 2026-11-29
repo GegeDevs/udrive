@@ -405,4 +405,40 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   const set1 = (await req('GET', '/api/settings', { cookie: c1 })).data;
   expect(set1.timezone).toBe('Asia/Jakarta');
   expect(set1.google_client_secret).toBeUndefined();
+
+  // 17. Edit user: ganti username, disable/enable
+  const s1Id = idOf('slave1');
+  r = await req('PATCH', `/api/users/${s1Id}/username`, { cookie: c1, body: { username: 'slave1-baru' } });
+  expect(r.status).toBe(200);
+  expect((await db.prepare('SELECT username FROM users WHERE id = ?').bind(s1Id).first()).username).toBe('slave1-baru');
+  r = await req('PATCH', `/api/users/${s1Id}/username`, { cookie: c1, body: { username: 'slave2' } });
+  expect(r.status).toBe(409); // duplikat
+  r = await req('PATCH', `/api/users/${s1Id}/username`, { cookie: c2, body: { username: 'curi' } });
+  expect(r.status).toBe(404); // lintas master
+
+  const s2Id = idOf('slave2');
+  // slave2 pernah kena import (hash 'hash-baru'), setel ulang sandi dulu biar bisa login
+  r = await req('PATCH', `/api/users/${s2Id}/password`, { cookie: c2, body: { password: 'newpw123' } });
+  expect(r.status).toBe(200);
+  r = await req('POST', '/api/users/login', { body: { username: 'slave2', password: 'newpw123' } });
+  expect(r.status).toBe(200); // baseline login OK
+
+  r = await req('PATCH', `/api/users/${s2Id}/status`, { cookie: c2, body: { disabled: 1 } });
+  expect(r.status).toBe(200);
+  expect((await db.prepare('SELECT COUNT(*) n FROM sessions WHERE user_id = ?').bind(s2Id).first()).n).toBe(0); // sesi aktif dicabut
+  r = await req('POST', '/api/users/login', { body: { username: 'slave2', password: 'newpw123' } });
+  expect(r.status).toBe(403); // login ditolak saat disabled
+  r = await req('PATCH', `/api/users/${s2Id}/status`, { cookie: c2, body: { disabled: 0 } });
+  expect(r.status).toBe(200);
+  r = await req('POST', '/api/users/login', { body: { username: 'slave2', password: 'newpw123' } });
+  expect(r.status).toBe(200); // di-enable lagi → login pulih
+
+  // disable diri sendiri & Tier 1 ditolak
+  r = await req('PATCH', `/api/users/${idOf('tier2')}/status`, { cookie: c2, body: { disabled: 1 } });
+  expect(r.status).toBe(400);
+  r = await req('PATCH', `/api/users/${idOf('tier1')}/status`, { cookie: c1, body: { disabled: 1 } });
+  expect(r.status).toBe(400);
+  // disable slave milik master lain ditolak
+  r = await req('PATCH', `/api/users/${s1Id}/status`, { cookie: c2, body: { disabled: 1 } });
+  expect(r.status).toBe(404);
 });
