@@ -21,7 +21,7 @@ import { renderSharePublicPage } from './pages/share-public.js';
 import { renderFileSharePage, destroyFileSharePage } from './pages/file-share.js';
 import { showLogoutModal } from './components/logout-modal.js';
 import { api } from './api.js';
-import { setCurrentUser, hasPermission, hasPageAccess } from './auth-state.js';
+import { setCurrentUser, hasPermission, hasPageAccess, isTier2 } from './auth-state.js';
 import { loadTimeSettings } from './time-utils.js';
 
 initTheme();
@@ -126,7 +126,7 @@ async function initApp() {
       renderApiDocsPage();
     });
     registerRoute('/file-share', () => {
-      if (!hasPageAccess('share')) { navigate('/'); return; }
+      if (!hasPageAccess('share') || isTier2()) { navigate('/'); return; }
       renderFileSharePage();
       return destroyFileSharePage;
     });
@@ -155,7 +155,7 @@ function initMobileNav() {
     if (path === '/logs' && !hasPermission('admin:view_logs')) visible = false;
     if (path === '/api-access' && !hasPermission('admin:manage_api')) visible = false;
     if (path === '/api-docs' && !hasPermission('admin:view_api_docs')) visible = false;
-    if (path === '/file-share' && !hasPageAccess('share')) visible = false;
+    if (path === '/file-share' && (!hasPageAccess('share') || isTier2())) visible = false;
     link.classList.toggle('hidden', !visible);
   });
 
