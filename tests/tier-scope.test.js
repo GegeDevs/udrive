@@ -494,18 +494,21 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(r.status).toBe(200);
   expect((await db.prepare('SELECT parent_id FROM users WHERE username = ?').bind('slave_r1').first()).parent_id).toBe(idOf('tier1'));
 
-  // 20. Fitur Tier 2: wajib tak bisa dimatikan, sisanya Tier 1 bisa enable/disable
-  r = await req('GET', '/api/users/tier2-features', { cookie: c1 });
-  expect(r.status).toBe(200);
-  expect(r.data.mandatory).toEqual(['my-drive', 'transfers', 'progress', 'trash', 'accounts', 'settings', 'users', 'activity', 'logs']);
-  expect(r.data.optional).toEqual(['api-access', 'api-docs', 'file-share']);
-  expect(r.data.disabled).toEqual([]); // default: semua fitur non-wajib aktif
+  // 20. Fitur Tier 2 per akun: wajib tak bisa dimatikan, hanya Tier 1 yang mengatur
+  const featOf = async (uid, cookie) => {
+    const list = (await req('GET', '/api/users', { cookie })).data;
+    return list.find(u => Number(u.id) === Number(uid))?.disabled_features;
+  };
 
-  // Tier 2 tak boleh baca/ubah pengaturan fitur
-  expect((await req('GET', '/api/users/tier2-features', { cookie: c2 })).status).toBe(403);
-  expect((await req('PUT', '/api/users/tier2-features', { cookie: c2, body: { disabled: [] } })).status).toBe(403);
+  // default: belum pernah diatur → semua fitur non-wajib aktif
+  expect(await featOf(idOf('tier2'), c1)).toEqual([]);
+
+  // Tier 2 tak boleh mengatur fiturnya sendiri
+  expect((await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c2, body: { disabled: [] } })).status).toBe(403);
+  // Tier 1 bukan Tier 2 → ditolak
+  expect((await req('PUT', `/api/users/${idOf('tier1')}/features`, { cookie: c1, body: { disabled: [] } })).status).toBe(400); // Tier 1 = 'tier1'
   // mematikan fitur wajib → tolak
-  expect((await req('PUT', '/api/users/tier2-features', { cookie: c1, body: { disabled: ['trash'] } })).status).toBe(400);
+  expect((await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: ['trash'] } })).status).toBe(400);
 
   // /me membawa daftar pembatasan untuk client
   expect((await req('GET', '/api/users/me', { cookie: c2 })).data.restricted_features).toEqual([]);
@@ -516,16 +519,18 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect((await req('GET', '/api/api-keys', { cookie: c2 })).status).toBe(200);
   expect(await v1Accounts(raw2)).toEqual(['baru@drive.test', 'owner2@drive.test']);
 
-  // Tier 1 mematikan API Access + File Share untuk Tier 2
-  r = await req('PUT', '/api/users/tier2-features', { cookie: c1, body: { disabled: ['api-access', 'file-share'] } });
+  // Tier 1 mematikan API Access + File Share untuk akun Tier 2 ini saja
+  r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: ['api-access', 'file-share'] } });
   expect(r.status).toBe(200);
+  expect(await featOf(idOf('tier2'), c1)).toEqual(['api-access', 'file-share']); // tersimpan per akun
+  expect((await req('GET', '/api/users/me', { cookie: c2 })).data.restricted_features).toEqual(['api-access', 'file-share']);
   expect((await req('GET', '/api/api-keys', { cookie: c2 })).status).toBe(403);
   expect(await v1Accounts(raw2)).toEqual([]); // kunci API Tier 2 ikut mati
   expect((await req('GET', '/api/api-keys', { cookie: c1 })).status).toBe(200); // Tier 1 tetap
   expect((await req('GET', '/api/share/list', { cookie: c1 })).status).toBe(200);
 
-  // Tier 1 menyalakan lagi semua fitur
-  r = await req('PUT', '/api/users/tier2-features', { cookie: c1, body: { disabled: [] } });
+  // Tier 1 menyalakan lagi semua fitur akun itu
+  r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: [] } });
   expect(r.status).toBe(200);
   expect((await req('GET', '/api/api-keys', { cookie: c2 })).status).toBe(200);
   expect(await v1Accounts(raw2)).toEqual(['baru@drive.test', 'owner2@drive.test']);
@@ -535,7 +540,7 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   const permsOf = async (id) => (await db.prepare('SELECT permission FROM user_permissions WHERE user_id = ?').bind(id).all())
     .results.map(x => x.permission).sort();
 
-  r = await req('PUT', '/api/users/tier2-features', { cookie: c1, body: { disabled: ['file-share'] } });
+  r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: ['file-share'] } });
   expect(r.status).toBe(200);
 
   // Tier 1 membuat slave induk Tier 2 dengan izin share → dibuang server
@@ -556,7 +561,7 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(await permsOf(cap1)).toEqual(['drive:rename']);
 
   // Tier 1 menyalakan lagi File Share → slave baru boleh dapat izin share
-  r = await req('PUT', '/api/users/tier2-features', { cookie: c1, body: { disabled: [] } });
+  r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: [] } });
   expect(r.status).toBe(200);
   r = await mkSlave(c1, 'slave_cap3', { parent_id: idOf('tier2'), permissions: ['share:view'] });
   expect(r.status).toBe(200);

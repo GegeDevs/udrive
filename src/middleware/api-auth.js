@@ -10,7 +10,7 @@ const API_PERMISSIONS = [
 // Cek sakelar API: kunci terikat pemiliknya; kunci root/legacy ikut sakelar global
 async function apiEnabledFor(db, userId) {
   if (userId != null) {
-    const owner = await db.prepare('SELECT role, parent_id FROM users WHERE id = ?').bind(userId).first();
+    const owner = await db.prepare('SELECT id, role, parent_id FROM users WHERE id = ?').bind(userId).first();
     if (owner) {
       const ownerId = owner.role === 'master' ? userId : (owner.parent_id ?? 1);
       const own = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(`api_enabled:${ownerId}`).first();

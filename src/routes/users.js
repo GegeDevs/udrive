@@ -5,8 +5,7 @@ import { logActivity } from '../services/logger.js';
 
 const users = new Hono();
 
-// Fitur wajib Tier 2 (tak bisa dimatikan) vs fitur yang boleh dimatikan Tier 1
-const TIER2_MANDATORY = ['my-drive', 'transfers', 'progress', 'trash', 'accounts', 'settings', 'users', 'activity', 'logs'];
+// Fitur non-wajib Tier 2 yang boleh dimatikan Tier 1 (wajib tak pernah masuk daftar ini)
 const TIER2_OPTIONAL = ['api-access', 'api-docs', 'file-share'];
 // Fitur non-wajib → izin yang ikut gugur kalau induk mematikan fiturnya
 const FEATURE_PERMISSIONS = {
@@ -17,7 +16,7 @@ const FEATURE_PERMISSIONS = {
 
 // Kapabilitas induk = izin master − izin fitur yang dimatikan Tier 1 (untuk Slave)
 async function parentCapability(db, parentId) {
-  const parent = await db.prepare('SELECT role, parent_id FROM users WHERE id = ?').bind(parentId).first();
+  const parent = await db.prepare('SELECT id, role, parent_id FROM users WHERE id = ?').bind(parentId).first();
   if (!parent || parent.role !== 'master') return [];
   const cut = (await tier2DisabledFeatures(db, parent)).flatMap(f => FEATURE_PERMISSIONS[f] || []);
   return ALL_PERMISSIONS.filter(p => !cut.includes(p));
@@ -96,30 +95,26 @@ users.get('/me', async (c) => {
   return c.json({ id: user.id, username: user.username, role: user.role, parent_id: user.parent_id ?? null, permissions: user.permissions, restricted_features });
 });
 
-// Daftar fitur Tier 2: Tier 1 membaca/mengubah; fitur wajib ditolak dimatikan
-users.get('/tier2-features', async (c) => {
+// Pengaturan fitur SATU akun Tier 2 — hanya Tier 1; fitur wajib ditolak dimatikan
+users.put('/:id/features', async (c) => {
   const user = c.get('user');
   let err = requireAuth(c, user);
   if (err) return err;
   err = requireMaster(c, user);
   if (err) return err;
-  const disabled = await tier2DisabledFeatures(c.get('db'), user);
-  return c.json({ mandatory: TIER2_MANDATORY, optional: TIER2_OPTIONAL, disabled });
-});
-
-users.put('/tier2-features', async (c) => {
-  const user = c.get('user');
-  let err = requireAuth(c, user);
-  if (err) return err;
-  err = requireMaster(c, user);
-  if (err) return err;
+  const { id } = c.req.param();
+  const db = c.get('db');
+  const target = await db.prepare('SELECT role, parent_id FROM users WHERE id = ?').bind(id).first();
+  if (!target || target.role !== 'master' || target.parent_id == null) {
+    return c.json({ error: 'Hanya untuk akun Master Tier 2' }, 400);
+  }
   const { disabled } = await c.req.json();
   if (!Array.isArray(disabled) || disabled.some(f => !TIER2_OPTIONAL.includes(f))) {
     return c.json({ error: 'Mandatory features cannot be disabled' }, 400);
   }
-  const db = c.get('db');
+  // Simpan per akun: tier2_disabled_features:<id> (kunci global lama tak pernah ditulis lagi)
   await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
-    .bind('tier2_disabled_features', JSON.stringify(disabled)).run();
+    .bind(`tier2_disabled_features:${id}`, JSON.stringify(disabled)).run();
   return c.json({ success: true });
 });
 
@@ -141,6 +136,7 @@ users.get('/', async (c) => {
     u.tier = tierOf(u);
     if (u.role === 'master') {
       u.permissions = ALL_PERMISSIONS;
+      if (u.parent_id != null) u.disabled_features = await tier2DisabledFeatures(db, u);
     } else {
       const { results: perms } = await db.prepare('SELECT permission FROM user_permissions WHERE user_id = ?').bind(u.id).all();
       u.permissions = perms.map(r => r.permission);

@@ -96,12 +96,23 @@ export function scoped(user, sql) {
 }
 
 // Semua id user dalam subpohon root (root sendiri + keturunannya)
-// Fitur non-wajib Tier 2 yang dimatikan Tier 1 (kunci settings global `tier2_disabled_features`).
+// Fitur non-wajib Tier 2 yang dimatikan Tier 1 — per akun: kunci `tier2_disabled_features:<id>`.
+// Kunci global lama (tanpa :id) hanya baca-saat-kunci-per-akun-hilang; tak pernah ditulis lagi
+// supaya pembatasan lama tidak mendadak terbuka saat beralih ke per user.
 // Belum pernah diatur = tak ada yang dimatikan (semua fitur non-wajib aktif).
 export async function tier2DisabledFeatures(db, user) {
   if (!user || user.role !== 'master' || user.parent_id == null) return [];
-  const row = await db.prepare("SELECT value FROM settings WHERE key = 'tier2_disabled_features'").first();
-  return row ? JSON.parse(row.value || '[]') : [];
+  const read = async (key) => {
+    const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  };
+  const own = await read(`tier2_disabled_features:${user.id}`);
+  if (own !== null) return own;
+  return (await read('tier2_disabled_features')) || [];
 }
 
 export async function subtreeIds(db, rootId) {

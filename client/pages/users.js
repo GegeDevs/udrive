@@ -87,8 +87,6 @@ const PERMISSION_GROUPS = [
 ];
 
 let cachedUsers = [];
-let tier2Features = { disabled: [] }; // hasil GET /api/users/tier2-features (hanya Tier 1 yang memuat)
-
 // Fitur non-wajib → izin yang ikut gugur untuk Slave bila induk fiturnya dimatikan Tier 1
 const FEATURE_PERMS = {
   'file-share': ['share:view', 'share:manage', 'share:settings'],
@@ -101,7 +99,7 @@ function cutForParent(parentId) {
   const me = getCurrentUser();
   if (me?.parent_id != null) return me.restricted_features || [];
   if (parentId == null || Number(parentId) === Number(me?.id)) return [];
-  return tier2Features.disabled || [];
+  return cachedUsers.find(u => Number(u.id) === Number(parentId))?.disabled_features || [];
 }
 
 // Sembunyikan + tak-centang izin gugur; kartu grup disembunyikan bila seluruh izinnya gugur
@@ -215,19 +213,6 @@ export function renderUsersPage() {
           </button>
         </div>
       </div>
-      <div id="tier2-features-card" class="hidden mb-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-4">
-        <div class="flex items-center justify-between mb-1">
-          <button id="tier2-features-toggle" class="flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100 hover:text-blue-600 dark:hover:text-blue-400">
-            <span class="material-icons-outlined text-base" id="tier2-features-chevron">expand_more</span>
-            Fitur untuk Tier 2
-          </button>
-          <button id="tier2-features-save" class="btn-primary text-sm">Simpan</button>
-        </div>
-        <div id="tier2-features-body" class="hidden">
-          <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Fitur wajib selalu aktif untuk Tier 2 dan tidak bisa dimatikan. Fitur lain bisa di-enable/disable untuk semua Tier 2.</p>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2" id="tier2-features-list"></div>
-        </div>
-      </div>
       <div id="users-list">
         <div class="flex items-center justify-center h-32">
           <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
@@ -235,7 +220,23 @@ export function renderUsersPage() {
       </div>
     </div>
 
-    <div id="add-user-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+    <div id="tier2-features-modal" class="fixed inset-0 bg-gray-600/50 flex items-center justify-center p-4 z-50 hidden">
+          <div class="bg-white dark:bg-gray-800 rounded-xl w-full max-w-lg p-5">
+            <div class="flex items-center justify-between mb-1">
+              <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Fitur untuk <span id="tier2-features-target"></span></h3>
+              <button id="tier2-features-close" class="text-gray-400 hover:text-gray-600" title="Tutup">
+                <span class="material-icons-outlined">close</span>
+              </button>
+            </div>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Berlaku untuk akun Tier 2 ini saja beserta Slave yang menginduk padanya. Fitur wajib selalu aktif.</p>
+            <div class="grid grid-cols-2 gap-2 mb-4" id="tier2-features-list"></div>
+            <div class="flex justify-end gap-2">
+              <button id="tier2-features-cancel" class="btn-secondary text-sm">Batal</button>
+              <button id="tier2-features-save" class="btn-primary text-sm">Simpan</button>
+            </div>
+          </div>
+        </div>
+        <div id="add-user-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div class="bg-white dark:bg-gray-800 rounded-xl shadow-2xl w-full max-w-md mx-4 max-h-[90vh] flex flex-col">
         <div class="p-5 border-b border-gray-200 dark:border-gray-700">
           <h3 class="text-lg font-semibold" id="add-user-title">Add Slave User</h3>
@@ -321,44 +322,6 @@ export function renderUsersPage() {
     applyAddCap(); // Tier 2: induk = diri sendiri, kapabilitas ikut restricted_features
   }
 
-  // Pengaturan fitur Tier 2 — hanya Tier 1 (default collapsed)
-  if (me?.role === 'master' && me?.parent_id == null) {
-    main.querySelector('#tier2-features-card').classList.remove('hidden');
-    main.querySelector('#tier2-features-toggle').addEventListener('click', () => {
-      const body = main.querySelector('#tier2-features-body');
-      const open = body.classList.toggle('hidden') === false;
-      main.querySelector('#tier2-features-chevron').textContent = open ? 'expand_less' : 'expand_more';
-    });
-    const LABELS = {
-      'my-drive': 'My Drive', transfers: 'Transfers', progress: 'Progress', trash: 'Trash',
-      accounts: 'Accounts', settings: 'Settings', users: 'Users', activity: 'Activity', logs: 'Logs',
-      'api-access': 'API Access', 'api-docs': 'API Docs', 'file-share': 'File Share'
-    };
-    (async () => {
-      try {
-        const f = await api('/api/users/tier2-features');
-        tier2Features = f;
-        const disabled = new Set(f.disabled || []);
-        const list = main.querySelector('#tier2-features-list');
-        list.innerHTML =
-          f.mandatory.map(id => `<label class="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"><input type="checkbox" checked disabled class="rounded"> ${LABELS[id] || id} <span class="text-[10px] uppercase opacity-70">wajib</span></label>`).join('') +
-          f.optional.map(id => `<label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"><input type="checkbox" data-feature="${id}" ${disabled.has(id) ? '' : 'checked'} class="rounded"> ${LABELS[id] || id}</label>`).join('');
-      } catch {
-        // diamkan — kartu tetap tampil tanpa isi
-      }
-      main.querySelector('#tier2-features-save').addEventListener('click', async () => {
-        const off = [...main.querySelectorAll('#tier2-features-list input[data-feature]')].filter(x => !x.checked).map(x => x.dataset.feature);
-        try {
-          await api('/api/users/tier2-features', { method: 'PUT', body: JSON.stringify({ disabled: off }) });
-          showToast('Fitur Tier 2 diperbarui', 'success');
-          loadUsers();
-        } catch (err) {
-          showToast(err.message, 'error');
-        }
-      });
-    })();
-  }
-
   loadUsers();
 
   main.querySelector('#btn-add-user').addEventListener('click', () => {
@@ -401,6 +364,21 @@ export function renderUsersPage() {
 
   document.getElementById('edit-perms-cancel').addEventListener('click', () => {
     document.getElementById('edit-perms-modal').classList.add('hidden');
+  });
+
+  const closeFeatures = () => document.getElementById('tier2-features-modal').classList.add('hidden');
+  document.getElementById('tier2-features-close').addEventListener('click', closeFeatures);
+  document.getElementById('tier2-features-cancel').addEventListener('click', closeFeatures);
+  document.getElementById('tier2-features-save').addEventListener('click', async () => {
+    const off = [...document.querySelectorAll('#tier2-features-list input[data-feature]')].filter(x => !x.checked).map(x => x.dataset.feature);
+    try {
+      await api(`/api/users/${featuresTargetId}/features`, { method: 'PUT', body: JSON.stringify({ disabled: off }) });
+      showToast('Fitur Tier 2 diperbarui', 'success');
+      closeFeatures();
+      loadUsers();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   });
 }
 
@@ -468,6 +446,7 @@ async function loadUsers() {
                 <button class="btn-chip btn-edit-perms" data-id="${user.id}" data-username="${escapeHtml(user.username)}" data-master="1">
                   Edit Permissions
                 </button>
+                ${user.parent_id != null ? `<button class="btn-chip btn-tier2-features" data-id="${user.id}">Fitur</button>` : ''}
                 <span class="flex-1"></span>
                 ${iconBtn('btn-rename', 'edit', user, 'Change username')}
                 ${iconBtn('btn-change-pw', 'key', user, 'Change password')}
@@ -482,6 +461,10 @@ async function loadUsers() {
 
     container.querySelectorAll('.btn-edit-perms').forEach(btn => {
       btn.addEventListener('click', () => openEditPerms(btn.dataset.id, btn.dataset.username, btn.dataset.master === '1'));
+    });
+
+    container.querySelectorAll('.btn-tier2-features').forEach(btn => {
+      btn.addEventListener('click', () => openFeaturesModal(Number(btn.dataset.id)));
     });
 
     container.querySelectorAll('.btn-delete-user').forEach(btn => {
@@ -625,6 +608,28 @@ async function openEditPerms(userId, username, isMaster = false) {
       showToast(err.message, 'error');
     }
   });
+}
+
+const TIER2_LABELS = {
+  'my-drive': 'My Drive', transfers: 'Transfers', progress: 'Progress', trash: 'Trash',
+  accounts: 'Accounts', settings: 'Settings', users: 'Users', activity: 'Activity', logs: 'Logs',
+  'api-access': 'API Access', 'api-docs': 'API Docs', 'file-share': 'File Share'
+};
+const TIER2_MANDATORY = ['my-drive', 'transfers', 'progress', 'trash', 'accounts', 'settings', 'users', 'activity', 'logs'];
+const TIER2_OPTIONAL = ['api-access', 'api-docs', 'file-share'];
+let featuresTargetId = null;
+
+// Modal fitur per akun Tier 2 — hanya Tier 1 yang membukanya dari kartu
+function openFeaturesModal(userId) {
+  const u = cachedUsers.find(x => Number(x.id) === Number(userId));
+  if (!u) return;
+  featuresTargetId = u.id;
+  document.getElementById('tier2-features-target').textContent = u.username;
+  const disabled = new Set(u.disabled_features || []);
+  document.getElementById('tier2-features-list').innerHTML =
+    TIER2_MANDATORY.map(id => `<label class="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"><input type="checkbox" checked disabled class="rounded"> ${TIER2_LABELS[id] || id} <span class="text-[10px] uppercase opacity-70">wajib</span></label>`).join('') +
+    TIER2_OPTIONAL.map(id => `<label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"><input type="checkbox" data-feature="${id}" ${disabled.has(id) ? '' : 'checked'} class="rounded"> ${TIER2_LABELS[id] || id}</label>`).join('');
+  document.getElementById('tier2-features-modal').classList.remove('hidden');
 }
 
 function escapeHtml(str) {
