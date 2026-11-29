@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { showToast } from '../components/toast.js';
 import { setTheme, getTheme } from '../theme.js';
 import { showLogoutModal } from '../components/logout-modal.js';
-import { hasPermission, isTier2 } from '../auth-state.js';
+import { hasPermission } from '../auth-state.js';
 import { formatDateTime, setCachedTimeSettings, loadTimeSettings } from '../time-utils.js';
 import { updateLastDeployTime } from '../update-timestamp.js';
 
@@ -185,7 +185,7 @@ export function renderSettingsPage() {
           </div>
         </section>` : ''}
 
-        ${hasPermission('settings:database') && !isTier2() ? `<section>
+        ${hasPermission('settings:database') ? `<section>
           <h3 class="text-lg font-medium mb-4">Database</h3>
           <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Download or upload database for migration between UDrive instances.</p>
           <div class="space-y-3">

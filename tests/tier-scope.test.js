@@ -240,4 +240,76 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   };
   expect(await v1Accounts(raw1)).toEqual(['owner1@drive.test', 'owner2@drive.test']);
   expect(await v1Accounts(raw2)).toEqual(['owner2@drive.test']);
+
+  // 14. Export/import Database: Tier 2 boleh, tapi hanya irisan miliknya
+  const accIdOf = async (email) => (await db.prepare('SELECT id FROM accounts WHERE email = ?').bind(email).first()).id;
+  const owner1Id = await accIdOf('owner1@drive.test');
+  const owner2Id = await accIdOf('owner2@drive.test');
+  const exp2 = (await req('GET', '/api/settings/export-db', { cookie: c2 })).data;
+  expect(exp2.accounts.map(a => a.email)).toEqual(['owner2@drive.test']);
+  expect(exp2.accounts.every(a => a.owner_id === idOf('tier2'))).toBe(true);
+  expect(exp2.users.map(u => u.username)).toEqual(['slave2']);
+  expect(exp2.settings.map(x => x.key)).toEqual([`shared_folder_id:${idOf('tier2')}`]);
+
+  const exp1 = (await req('GET', '/api/settings/export-db', { cookie: c1 })).data;
+  expect(exp1.accounts.map(a => a.email).sort()).toEqual(['owner1@drive.test', 'owner2@drive.test']);
+
+  // Import Tier 2: baris milik master lain dilewati, baris sendiri di-upsert
+  const evilDump = {
+    accounts: [
+      { id: owner2Id, email: 'owner2@drive.test', display_name: 'Baru', access_token: 't2-new', refresh_token: 'r2-new', token_expiry: 1, is_primary: 1, owner_id: 1 },
+      { email: 'owner1@drive.test', access_token: 'curi', refresh_token: 'curi', token_expiry: 1, owner_id: 1 }, // email milik Tier 1
+      { id: 9999, email: 'baru@drive.test', access_token: 'a', refresh_token: 'r', token_expiry: 1, is_primary: 0, owner_id: 1 }, // baru
+    ],
+    settings: [
+      { key: 'shared_folder_id', value: 'GLOBAL-DIUBAH' },                                 // kunci global
+      { key: `shared_folder_id:${idOf('tier2')}`, value: 'FOLDER-T2-BARU' },
+    ],
+    users: [
+      { username: 'root', role: 'master', password_hash: 'x' },                             // master tidak boleh lewat
+      { username: 'slave1', role: 'slave', password_hash: 'x', parent_id: idOf('tier1') },  // user milik Tier 1
+      { username: 'slave2', role: 'slave', password_hash: 'hash-baru', parent_id: idOf('tier1') },
+      { username: 'slave-baru', role: 'slave', password_hash: 'h', parent_id: idOf('tier1') }, // baru
+    ],
+    file_owners: [
+      { file_id: 'file-t1', account_id: owner1Id }, // akun Tier 1
+      { file_id: 'file-t2', account_id: owner2Id },
+      { file_id: 'file-baru', account_id: 9999 }, // akun hasil insert baru
+    ],
+  };
+  const imp = await req('POST', '/api/settings/import-db', { cookie: c2, body: { data: evilDump } });
+  expect(imp.status).toBe(200);
+  expect(imp.data.scope).toBe('owned');
+  expect(imp.data.report.skipped).toBeGreaterThan(0);
+
+  // Data master lain utuh
+  const after1 = (await req('GET', '/api/settings/export-db', { cookie: c1 })).data;
+  expect(after1.accounts.find(a => a.email === 'owner1@drive.test').access_token).toBe('access'); // token dummy langkah 6
+  expect(after1.users.some(u => u.username === 'slave1')).toBe(true);
+  const gset = (await req('GET', '/api/settings', { cookie: c1 })).data;
+  expect(gset.shared_folder_id).not.toBe('GLOBAL-DIUBAH');
+  expect((await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'master'").first()).n).toBe(2);
+
+  // Iriscan Tier 2 ter-update
+  const after2 = (await req('GET', '/api/settings/export-db', { cookie: c2 })).data;
+  const t2acct = after2.accounts.find(a => a.email === 'owner2@drive.test');
+  expect(t2acct.access_token).toBe('t2-new');
+  expect(t2acct.owner_id).toBe(idOf('tier2'));
+  expect(after2.accounts.some(a => a.email === 'owner1@drive.test')).toBe(false);
+  expect(after2.settings.find(x => x.key === `shared_folder_id:${idOf('tier2')}`).value).toBe('FOLDER-T2-BARU');
+  expect(after2.users.find(u => u.username === 'slave2').password_hash).toBe('hash-baru');
+  expect(after2.users.some(u => u.username === 'slave1')).toBe(false);
+
+  // file_owners: baris Tier 2 masuk, baris Tier 1 tidak
+  const fo = (await db.prepare('SELECT file_id FROM file_owners WHERE file_id IN (?, ?, ?)').bind('file-t1', 'file-t2', 'file-baru').all()).results;
+  expect(fo.map(r => r.file_id).sort()).toEqual(['file-baru', 'file-t2']);
+
+  // Baris baru hasil INSERT: akun & user terpetakan benar (last_row_id)
+  const baruAcc = after2.accounts.find(a => a.email === 'baru@drive.test');
+  expect(baruAcc.owner_id).toBe(idOf('tier2'));
+  const baruUser = after2.users.find(u => u.username === 'slave-baru');
+  expect(baruUser.parent_id).toBe(idOf('tier2'));
+  expect(baruUser.role).toBe('slave');
+  const foBaru = (await db.prepare('SELECT account_id FROM file_owners WHERE file_id = ?').bind('file-baru').first());
+  expect(foBaru.account_id).toBe(baruAcc.id);
 });

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { requireAuth, requireMaster, requirePermission, scoped, driveOwnerId } from '../middleware/auth.js';
+import { requireAuth, requireAnyMaster, ALL_PERMISSIONS, scoped, driveOwnerId } from '../middleware/auth.js';
 import { getSharedFolderId } from '../services/shared-folder.js';
 import { runKeepAlive } from '../services/keep-alive.js';
 import { rescheduleKeepAliveScheduler } from '../services/keep-alive-scheduler.js';
@@ -85,11 +85,37 @@ settings.post('/keepalive', async (c) => {
   return c.json({ success: true, results });
 });
 
+// Root = seluruh database. Master Tier 2 = hanya irisan miliknya sendiri,
+// supaya export tidak membocorkan dan import tidak menimpa data master lain.
+async function sliceSql(table, user) {
+  const root = user.parent_id == null;
+  if (root) {
+    return table === 'users'
+      ? { sql: `SELECT * FROM users WHERE role != 'master'`, bind: [] }
+      : { sql: `SELECT * FROM ${table}`, bind: [] };
+  }
+  const me = user.id;
+  switch (table) {
+    case 'accounts':
+      return { sql: `SELECT * FROM accounts WHERE owner_id = ?`, bind: [me] };
+    case 'settings':
+      return { sql: `SELECT * FROM settings WHERE key = ?`, bind: [`shared_folder_id:${me}`] };
+    case 'users':
+      return { sql: `SELECT * FROM users WHERE role != 'master' AND parent_id = ?`, bind: [me] };
+    case 'user_permissions':
+      return { sql: `SELECT * FROM user_permissions WHERE user_id IN (SELECT id FROM users WHERE parent_id = ?)`, bind: [me] };
+    case 'file_owners':
+      return { sql: `SELECT * FROM file_owners WHERE account_id IN (SELECT id FROM accounts WHERE owner_id = ?)`, bind: [me] };
+    default:
+      return { sql: `SELECT * FROM ${table} WHERE 0`, bind: [] };
+  }
+}
+
 settings.get('/export-db', async (c) => {
   const user = c.get('user');
   let err = requireAuth(c, user);
   if (err) return err;
-  err = requireMaster(c, user);
+  err = requireAnyMaster(c, user);
   if (err) return err;
 
   const db = c.get("db");
@@ -99,28 +125,112 @@ settings.get('/export-db', async (c) => {
 
   for (const table of tables) {
     if (!EXPORT_TABLES.includes(table)) continue;
-    const { results } = await db.prepare(`SELECT * FROM ${table}`).all();
-    if (table === 'users') {
-      dump[table] = results.filter(r => r.role !== 'master');
-    } else {
-      dump[table] = results;
-    }
+    const { sql, bind } = await sliceSql(table, user);
+    const { results } = await db.prepare(sql).bind(...bind).all();
+    dump[table] = results;
   }
 
   return c.json(dump);
 });
 
+// Import Master Tier 2: upsert hanya baris miliknya — tidak ada DELETE
+// tabel, tidak menyentuh akun/user/settings master lain.
+async function importOwnedDump(db, user, dump) {
+  const me = user.id;
+  const report = { accounts: 0, users: 0, settings: 0, file_owners: 0, user_permissions: 0, skipped: 0 };
+
+  // 1. users: cocokkan per username dalam subpohon; master dipaksa jadi slave
+  const userIdMap = {};
+  for (const row of dump.users || []) {
+    if (!row || row.role === 'master' || !row.username) { report.skipped++; continue; }
+    const found = await db.prepare('SELECT id, parent_id FROM users WHERE username = ?').bind(row.username).first();
+    const inMine = found && (found.id === me || found.parent_id === me);
+    if (found && !inMine) { report.skipped++; continue; } // username milik master lain
+    const keys = Object.keys(row).filter(k => k !== 'id');
+    const val = k => (k === 'parent_id' ? me : k === 'role' ? 'slave' : row[k]);
+    if (found) {
+      const setSql = keys.map(k => `${k} = ?`).join(', ');
+      await db.prepare(`UPDATE users SET ${setSql} WHERE id = ?`).bind(...keys.map(val), found.id).run();
+      userIdMap[row.id] = found.id;
+    } else {
+      const placeholders = keys.map(() => '?').join(', ');
+      const res = await db.prepare(`INSERT INTO users (${keys.join(', ')}) VALUES (${placeholders})`).bind(...keys.map(val)).run();
+      userIdMap[row.id] = res.meta.last_row_id;
+    }
+    report.users++;
+  }
+
+  // 2. user_permissions: hanya untuk user yang baru terpetakan
+  const cleared = new Set();
+  for (const row of dump.user_permissions || []) {
+    const uid = userIdMap[row.user_id];
+    if (!uid || !ALL_PERMISSIONS.includes(row.permission)) { report.skipped++; continue; }
+    if (!cleared.has(uid)) {
+      await db.prepare('DELETE FROM user_permissions WHERE user_id = ?').bind(uid).run();
+      cleared.add(uid);
+    }
+    await db.prepare('INSERT OR IGNORE INTO user_permissions (user_id, permission) VALUES (?, ?)').bind(uid, row.permission).run();
+    report.user_permissions++;
+  }
+
+  // 3. accounts: cocokkan per email; email yang dipegang master lain dilewati
+  const acctMap = {};
+  for (const row of dump.accounts || []) {
+    if (!row || !row.email) { report.skipped++; continue; }
+    const byEmail = await db.prepare('SELECT id, owner_id FROM accounts WHERE email = ?').bind(row.email).first();
+    if (byEmail && byEmail.owner_id !== me) { report.skipped++; continue; }
+    const keys = Object.keys(row).filter(k => k !== 'id');
+    const val = k => (k === 'owner_id' ? me : row[k]);
+    if (byEmail) {
+      const setSql = keys.map(k => `${k} = ?`).join(', ');
+      await db.prepare(`UPDATE accounts SET ${setSql} WHERE id = ?`).bind(...keys.map(val), byEmail.id).run();
+      acctMap[row.id] = byEmail.id;
+    } else {
+      if (row.is_primary) await db.prepare('UPDATE accounts SET is_primary = 0 WHERE owner_id = ?').bind(me).run();
+      const placeholders = keys.map(() => '?').join(', ');
+      const res = await db.prepare(`INSERT INTO accounts (${keys.join(', ')}) VALUES (${placeholders})`).bind(...keys.map(val)).run();
+      acctMap[row.id] = res.meta.last_row_id;
+    }
+    report.accounts++;
+  }
+
+  // 4. settings: hanya kunci folder share milik sendiri
+  const myFolderKey = `shared_folder_id:${me}`;
+  for (const row of dump.settings || []) {
+    if (!row || row.key !== myFolderKey) { report.skipped++; continue; }
+    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind(myFolderKey, row.value).run();
+    report.settings++;
+  }
+
+  // 5. file_owners: ikut pemetaan akun; baris akun lain dilewati
+  for (const row of dump.file_owners || []) {
+    const accId = acctMap[row.account_id];
+    if (!accId || !row.file_id) { report.skipped++; continue; }
+    await db.prepare('INSERT OR REPLACE INTO file_owners (file_id, account_id) VALUES (?, ?)').bind(row.file_id, accId).run();
+    report.file_owners++;
+  }
+
+  return report;
+}
+
 settings.post('/import-db', async (c) => {
   const user = c.get('user');
   let err = requireAuth(c, user);
   if (err) return err;
-  err = requireMaster(c, user);
+  err = requireAnyMaster(c, user);
   if (err) return err;
 
   const db = c.get("db");
   const { tables: selectedTables, data: dump } = await c.req.json();
-  const tables = selectedTables || Object.keys(dump);
+  const tables = selectedTables || Object.keys(dump || {});
 
+  // Tier 2: merge irisan miliknya saja (lihat importOwnedDump)
+  if (user.parent_id != null) {
+    const report = await importOwnedDump(db, user, dump || {});
+    return c.json({ success: true, scope: 'owned', report });
+  }
+
+  // Tier 1: restore penuh seperti sebelumnya
   for (const table of tables) {
     if (!EXPORT_TABLES.includes(table)) continue;
     if (!dump[table] || !Array.isArray(dump[table])) continue;
@@ -145,7 +255,7 @@ settings.post('/import-db', async (c) => {
     }
   }
 
-  return c.json({ success: true });
+  return c.json({ success: true, scope: 'full' });
 });
 
 export default settings;

@@ -130,8 +130,8 @@ Satu deploy bisa menampung banyak "instance" UDrive: tiap master punya database 
 - Folder bersama per pemilik: kunci settings `shared_folder_id:<owner_id>` (`src/services/shared-folder.js`); kunci legacy = Tier 1, tidak boleh terbaca Tier 2.
 - API key terikat pembuatnya (`api_keys.user_id`); API v1 menyaring folder/akun sesuai pemilik key. Key Tier 1/legacy = global.
 - Activity log difilter subpohon untuk Tier 2; system log terbuka untuk semua master.
-- `requireMaster` (Tier 1 saja) hanya untuk: export/import seluruh database (menghancurkan data semua master) dan pembuatan Master Tier 2. `requireAnyMaster` = master mana pun (manajemen user dalam subpohonnya sendiri).
-- UI: `isTier2()` di `client/auth-state.js` hanya menyembunyikan blok Database (import/export) di Settings.
+- Export/import Database terbuka untuk semua master: Tier 1 = dump/restore seluruh database; Tier 2 = irisan miliknya saja (akun `owner_id`-nya, user subpohonnya, kunci `shared_folder_id:<id>`), import berupa upsert tanpa DELETE — baris milik master lain dilewati (`src/routes/settings.js`).
+- `requireMaster` (Tier 1 saja) hanya untuk: pembuatan Master Tier 2. `requireAnyMaster` = master mana pun (manajemen user dalam subpohonnya sendiri, export/import database).
 - Tes: `bun test tests/tier-scope.test.js` dan `tests/tier-client.test.js`.
 
 ## API System
