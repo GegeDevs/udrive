@@ -21,7 +21,7 @@ import { renderSharePublicPage } from './pages/share-public.js';
 import { renderFileSharePage, destroyFileSharePage } from './pages/file-share.js';
 import { showLogoutModal } from './components/logout-modal.js';
 import { api } from './api.js';
-import { setCurrentUser, hasPermission, hasPageAccess, getCurrentUser } from './auth-state.js';
+import { setCurrentUser, hasPermission, hasPageAccess } from './auth-state.js';
 import { loadTimeSettings } from './time-utils.js';
 
 initTheme();
@@ -100,15 +100,15 @@ async function initApp() {
       renderTrashPage();
     });
     registerRoute('/users', () => {
-      if (!hasPermission('admin:view_users') && getCurrentUser()?.role !== 'master') { navigate('/'); return; }
+      if (!hasPermission('admin:view_users')) { navigate('/'); return; }
       renderUsersPage();
     });
     registerRoute('/activity', () => {
-      if (!hasPermission('admin:view_activity') && getCurrentUser()?.role !== 'master') { navigate('/'); return; }
+      if (!hasPermission('admin:view_activity')) { navigate('/'); return; }
       renderActivityPage();
     });
     registerRoute('/logs', () => {
-      if (!hasPermission('admin:view_logs') && getCurrentUser()?.role !== 'master') { navigate('/'); return; }
+      if (!hasPermission('admin:view_logs')) { navigate('/'); return; }
       renderLogsPage();
     });
     registerRoute('/transfer', () => {
@@ -118,11 +118,11 @@ async function initApp() {
       return renderProgressPage();
     });
     registerRoute('/api-access', () => {
-      if (!hasPermission('admin:manage_api') && getCurrentUser()?.role !== 'master') { navigate('/'); return; }
+      if (!hasPermission('admin:manage_api')) { navigate('/'); return; }
       renderApiAccessPage();
     });
     registerRoute('/api-docs', () => {
-      if (!hasPermission('admin:view_api_docs') && getCurrentUser()?.role !== 'master') { navigate('/'); return; }
+      if (!hasPermission('admin:view_api_docs')) { navigate('/'); return; }
       renderApiDocsPage();
     });
     registerRoute('/file-share', () => {
@@ -150,11 +150,11 @@ function initMobileNav() {
     if (path === '/trash' && !hasPageAccess('trash')) visible = false;
     if (path === '/accounts' && !hasPageAccess('accounts')) visible = false;
     if (path === '/settings' && !hasPageAccess('settings')) visible = false;
-    if (path === '/users' && !hasPermission('admin:view_users') && getCurrentUser()?.role !== 'master') visible = false;
-    if (path === '/activity' && !hasPermission('admin:view_activity') && getCurrentUser()?.role !== 'master') visible = false;
-    if (path === '/logs' && !hasPermission('admin:view_logs') && getCurrentUser()?.role !== 'master') visible = false;
-    if (path === '/api-access' && !hasPermission('admin:manage_api') && getCurrentUser()?.role !== 'master') visible = false;
-    if (path === '/api-docs' && !hasPermission('admin:view_api_docs') && getCurrentUser()?.role !== 'master') visible = false;
+    if (path === '/users' && !hasPermission('admin:view_users')) visible = false;
+    if (path === '/activity' && !hasPermission('admin:view_activity')) visible = false;
+    if (path === '/logs' && !hasPermission('admin:view_logs')) visible = false;
+    if (path === '/api-access' && !hasPermission('admin:manage_api')) visible = false;
+    if (path === '/api-docs' && !hasPermission('admin:view_api_docs')) visible = false;
     if (path === '/file-share' && !hasPageAccess('share')) visible = false;
     link.classList.toggle('hidden', !visible);
   });

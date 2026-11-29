@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { showToast } from '../components/toast.js';
 import { setTheme, getTheme } from '../theme.js';
 import { showLogoutModal } from '../components/logout-modal.js';
-import { hasPermission } from '../auth-state.js';
+import { hasPermission, isTier2 } from '../auth-state.js';
 import { formatDateTime, setCachedTimeSettings, loadTimeSettings } from '../time-utils.js';
 import { updateLastDeployTime } from '../update-timestamp.js';
 
@@ -109,7 +109,7 @@ export function renderSettingsPage() {
           </div>
         </section>` : ''}
 
-        ${hasPermission('settings:edit') ? `<section>
+        ${hasPermission('settings:edit') && !isTier2() ? `<section>
           <h3 class="text-lg font-medium mb-4">Integrations</h3>
           <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Google OAuth and Turnstile credentials. Leave a field empty to use the value from .env / environment variables. Changes apply immediately.</p>
           <div class="space-y-3">

@@ -17,18 +17,29 @@ export function getCurrentUser() {
   return currentUser;
 }
 
+// Izin yang hanya Tier 1 (master tanpa parent) yang pegang — dipakai untuk
+// menyembunyikan fitur Master Tier 2 di UI, sama dengan GLOBAL_ONLY server.
+const GLOBAL_ONLY = ['settings:keepalive', 'settings:database', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api'];
+
+export function isTier2() {
+  return currentUser?.role === 'master' && currentUser?.parent_id != null;
+}
+
+function holds(perm) {
+  if (currentUser.role === 'master') return currentUser.parent_id == null || !GLOBAL_ONLY.includes(perm);
+  return currentUser.permissions.includes(perm);
+}
+
 export function hasPermission(perm) {
   if (!currentUser) return false;
-  if (currentUser.role === 'master') return true;
-  return currentUser.permissions.includes(perm);
+  return holds(perm);
 }
 
 export function hasPageAccess(page) {
   if (!currentUser) return false;
-  if (currentUser.role === 'master') return true;
   const group = PERMISSION_GROUPS[page];
   if (!group) return false;
-  return group.some(p => currentUser.permissions.includes(p));
+  return group.some(p => holds(p));
 }
 
 export { PERMISSION_GROUPS };
