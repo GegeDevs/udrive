@@ -160,7 +160,7 @@ sharePublic.post('/upload', async (c) => {
   // Ensure the selected account has access to the share folder
   const hasAccess = await ensureAccountFolderAccess(c.env, db, account.id, settings.share_folder_id);
   if (!hasAccess) {
-    await logSystem(db, 'error', 'Share upload failed: account cannot access share folder', `account: ${account.email}, folder: ${settings.share_folder_id}`);
+    await logSystem(db, 'error', 'Share upload failed: account cannot access share folder', `account: ${account.email}, folder: ${settings.share_folder_id}`, account.owner_id ?? null);
     return c.json({ error: 'Storage account cannot access the share folder. Please check configuration.' }, 500);
   }
 
@@ -179,7 +179,7 @@ sharePublic.post('/upload', async (c) => {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(shareId, file.name, file.size, file.type || 'application/octet-stream', driveFile.id, account.id, passwordHash, expiryDays, expiresAt).run();
 
-  await logSystem(db, 'info', 'File shared', `${file.name} (${shareId})`);
+  await logSystem(db, 'info', 'File shared', `${file.name} (${shareId})`, account.owner_id ?? null);
 
   broadcast('share-created', {
     id: null,
@@ -381,7 +381,7 @@ shareAdmin.delete('/:shareId', async (c) => {
   await db.prepare('DELETE FROM shared_files WHERE id = ?').bind(file.id).run();
 
   broadcast('share-deleted', { shareId });
-  await logSystem(db, 'info', 'Shared file deleted', `${file.file_name} (${shareId})`);
+  await logSystem(db, 'info', 'Shared file deleted', `${file.file_name} (${shareId})`, user.id);
   return c.json({ success: true });
 });
 
@@ -471,7 +471,7 @@ shareAdmin.put('/accounts', async (c) => {
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('share_allowed_accounts', ?)")
     .bind(JSON.stringify(allowedIds)).run();
 
-  await logSystem(db, 'info', 'Share accounts updated', `Allowed accounts: ${allowedIds.length === 0 ? 'all' : allowedIds.join(', ')}`);
+  await logSystem(db, 'info', 'Share accounts updated', `Allowed accounts: ${allowedIds.length === 0 ? 'all' : allowedIds.join(', ')}`, user.id);
   return c.json({ success: true });
 });
 

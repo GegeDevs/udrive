@@ -77,6 +77,7 @@ export async function initDB(db) {
       level TEXT NOT NULL DEFAULT 'info',
       message TEXT NOT NULL,
       detail TEXT,
+      user_id INTEGER,
       created_at TEXT DEFAULT (datetime('now'))
     );
 
@@ -178,6 +179,7 @@ export async function initDB(db) {
   try { await db.prepare('SELECT parent_id FROM users LIMIT 0').all(); } catch { db.exec('ALTER TABLE users ADD COLUMN parent_id INTEGER'); }
   // owner_id = master pemilik database drive (data lama otomatis milik Tier 1)
   try { await db.prepare('SELECT owner_id FROM accounts LIMIT 0').all(); } catch { db.exec('ALTER TABLE accounts ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 1'); }
+  try { await db.prepare('SELECT user_id FROM system_log LIMIT 0').all(); } catch { db.exec('ALTER TABLE system_log ADD COLUMN user_id INTEGER'); }
   await db.exec('CREATE INDEX IF NOT EXISTS idx_accounts_owner ON accounts (owner_id)');
   // backfill: slave lama tetap punya induk, akun lama tetap milik Tier 1 (admin pertama)
   await db.exec("UPDATE users SET parent_id = 1 WHERE role = 'slave' AND parent_id IS NULL AND id != 1");

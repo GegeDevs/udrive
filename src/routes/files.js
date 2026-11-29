@@ -439,7 +439,7 @@ files.post('/upload', async (c) => {
   // Ensure the selected account has access to the shared folder
   const hasAccess = await drive.ensureAccountFolderAccess(c.env, db, account.id, folderId);
   if (!hasAccess) {
-    await logSystem(db, 'error', `Upload failed: account ${account.email} cannot access shared folder`, `file: ${file.name}, folder: ${folderId}`);
+    await logSystem(db, 'error', `Upload failed: account ${account.email} cannot access shared folder`, `file: ${file.name}, folder: ${folderId}`, user.id);
     return c.json({ error: 'Shared folder not found or account has no write access. Check Settings > Shared Folder ID.' }, 500);
   }
 

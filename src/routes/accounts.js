@@ -333,7 +333,7 @@ accounts.post('/:id/primary', async (c) => {
       try { await shareFolder(c.env, db, parseInt(id), sharedFolderId, acc.email); } catch {}
     }
     if (nonPrimary.length > 0) {
-      await logSystem(db, 'info', 'Auto-shared folder from new primary', `primary: ${id}, folder: ${sharedFolderId}, accounts: ${nonPrimary.length}`);
+      await logSystem(db, 'info', 'Auto-shared folder from new primary', `primary: ${id}, folder: ${sharedFolderId}, accounts: ${nonPrimary.length}`, user.id);
     }
   }
 

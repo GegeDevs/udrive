@@ -130,8 +130,10 @@ Satu deploy bisa menampung banyak "instance" UDrive: tiap master punya database 
 - Folder bersama per pemilik: kunci settings `shared_folder_id:<owner_id>` (`src/services/shared-folder.js`); kunci legacy = Tier 1, tidak boleh terbaca Tier 2.
 - API key terikat pembuatnya (`api_keys.user_id`); API v1 menyaring folder/akun sesuai pemilik key. Key Tier 1/legacy = global.
 - Activity log difilter subpohon untuk Tier 2; system log terbuka untuk semua master.
-- Export/import Database terbuka untuk semua master dan selalu terbatas irisan pemiliknya: akun `owner_id`-nya (root ikut `owner_id IS NULL` legacy), user anaknya (root ikut `parent_id IS NULL`), kunci `shared_folder_id` (root) / `shared_folder_id:<id>` (Tier 2), `file_owners` akunnya. Import = upsert tanpa DELETE; baris milik master lain, kunci settings di luar irisan, dan baris `role = master` dilewati (`src/routes/settings.js`).
+- Export/import Database terbuka untuk semua master dan selalu terbatas irisan pemiliknya: akun `owner_id`-nya (root ikut `owner_id IS NULL` legacy), user anaknya (root ikut `parent_id IS NULL`), settings miliknya (lihat poin isolasi di atas), `file_owners` akunnya. Import = upsert tanpa DELETE; baris milik master lain, kunci settings di luar irisan, dan baris `role = master` dilewati (`src/routes/settings.js`).
 - `requireMaster` (Tier 1 saja) hanya untuk: pembuatan Master Tier 2. `requireAnyMaster` = master mana pun (manajemen user dalam subpohonnya sendiri, export/import database).
+- Isolasi data antar master: activity log difilter subpohon; system log (`system_log.user_id`) dan jobs/Transfer juga difilter subpohon — Tier 2 hanya melihat miliknya, hapus log/jobs pun hanya irisannya. Settings per master: Tier 2 baca/tulis hanya kunci `<key>:<id>` (kosong = default, tidak mewarisi setting Tier 1); root memakai kunci global. Kecuali: flag/toggle yang dikonsumsi background scheduler atau infra (keep-alive, share toggle, download speed, api_enabled, OAuth/Turnstile) tetap global — edit Tier 2 tersimpan tapi tidak menggerakkan scheduler.
+- Export/import settings mengikuti aturan yang sama: root = semua kunci global + `shared_folder_id:<id>-nya`; Tier 2 = semua kunci miliknya (`:<id>`).
 - Tes: `bun test tests/tier-scope.test.js` dan `tests/tier-client.test.js`.
 
 ## API System

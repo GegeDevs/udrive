@@ -17,13 +17,21 @@ settings.get('/', async (c) => {
   if (err) return err;
 
   const db = c.get("db");
-  const { results } = await db.prepare("SELECT key, value FROM settings WHERE key NOT LIKE '%:%'").all();
   const obj = {};
+  // Master Tier 2: hanya kunci miliknya sendiri (`<key>:<id>`).
+  // Belum pernah diisi = kosong = default — tidak mewarisi setting Tier 1.
+  if (user?.parent_id != null) {
+    const me = String(user.id);
+    const { results: own } = await db.prepare(
+      "SELECT key, value FROM settings WHERE key LIKE '%:' || ? AND key NOT LIKE 'dl_token:%' AND key NOT LIKE 'csrf:%'"
+    ).bind(me).all();
+    for (const row of own) obj[row.key.slice(0, row.key.length - me.length - 1)] = row.value;
+    return c.json(obj);
+  }
+  const { results } = await db.prepare("SELECT key, value FROM settings WHERE key NOT LIKE '%:%'").all();
   for (const row of results) obj[row.key] = row.value;
   const mine = await getSharedFolderId(db, user);
   if (mine) obj.shared_folder_id = mine;
-  // Tier 2 independen: kunci legacy milik Tier 1 tidak boleh ikut terbaca
-  else if (user?.parent_id != null) delete obj.shared_folder_id;
   return c.json(obj);
 });
 
@@ -34,7 +42,9 @@ settings.put('/', async (c) => {
 
   const db = c.get("db");
   const body = await c.req.json();
-  const ownerKey = key => key === 'shared_folder_id' ? `${key}:${driveOwnerId(user)}` : key;
+  const ownerKey = key => user?.parent_id != null
+    ? `${key}:${user.id}` // Tier 2: semua kunci miliknya sendiri
+    : (key === 'shared_folder_id' ? `${key}:${driveOwnerId(user)}` : key);
   for (const [key, value] of Object.entries(body)) {
     await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind(ownerKey(key), String(value)).run();
   }
@@ -68,7 +78,7 @@ settings.put('/', async (c) => {
         } catch {}
       }
       if (nonPrimary.length > 0) {
-        await logSystem(db, 'info', 'Auto-shared folder to all accounts', `folder: ${folderId}, accounts: ${nonPrimary.length}`);
+        await logSystem(db, 'info', 'Auto-shared folder to all accounts', `folder: ${folderId}, accounts: ${nonPrimary.length}`, user.id);
       }
     }
   }
@@ -98,8 +108,8 @@ async function sliceSql(table, user) {
         : { sql: `SELECT * FROM accounts WHERE owner_id = ?`, bind: [me] };
     case 'settings':
       return root
-        ? { sql: `SELECT * FROM settings WHERE key IN (?, ?)`, bind: ['shared_folder_id', `shared_folder_id:${me}`] }
-        : { sql: `SELECT * FROM settings WHERE key = ?`, bind: [`shared_folder_id:${me}`] };
+        ? { sql: `SELECT * FROM settings WHERE key NOT LIKE '%:%' OR key = ?`, bind: [`shared_folder_id:${me}`] }
+        : { sql: `SELECT * FROM settings WHERE key LIKE '%:' || ? AND key NOT LIKE 'dl_token:%' AND key NOT LIKE 'csrf:%'`, bind: [String(me)] };
     case 'users':
       return root
         ? { sql: `SELECT * FROM users WHERE role != 'master' AND (parent_id = ? OR parent_id IS NULL)`, bind: [me] }
@@ -146,7 +156,9 @@ async function importOwnedDump(db, user, dump) {
   const root = user.parent_id == null;
   // root: pertahankan NULL legacy, paksa milik sendiri untuk nilai lain
   const own = v => (root ? (v == null ? null : me) : me);
-  const allowedKey = key => key === `shared_folder_id:${me}` || (root && key === 'shared_folder_id');
+  const allowedKey = key => root
+    ? (!key.includes(':') || key === `shared_folder_id:${me}`)
+    : (key.endsWith(`:${me}`) && !key.startsWith('dl_token:') && !key.startsWith('csrf:'));
   const report = { accounts: 0, users: 0, settings: 0, file_owners: 0, user_permissions: 0, skipped: 0 };
 
   // 1. users: cocokkan per username dalam subpohon; master dipaksa jadi slave

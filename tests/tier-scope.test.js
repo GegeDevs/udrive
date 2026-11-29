@@ -249,13 +249,17 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(exp2.accounts.map(a => a.email)).toEqual(['owner2@drive.test']);
   expect(exp2.accounts.every(a => a.owner_id === idOf('tier2'))).toBe(true);
   expect(exp2.users.map(u => u.username)).toEqual(['slave2']);
-  expect(exp2.settings.map(x => x.key)).toEqual([`shared_folder_id:${idOf('tier2')}`]);
+  expect(exp2.settings.every(x => x.key.endsWith(`:${idOf('tier2')}`))).toBe(true);
+  expect(exp2.settings.some(x => x.key === `shared_folder_id:${idOf('tier2')}`)).toBe(true);
 
   // Tier 1 juga terbatas irisannya sendiri: akun/user milik Tier 2 tidak ikut
   const exp1 = (await req('GET', '/api/settings/export-db', { cookie: c1 })).data;
   expect(exp1.accounts.map(a => a.email)).toEqual(['owner1@drive.test']);
   expect(exp1.users.map(u => u.username)).toEqual(['slave1']);
-  expect(exp1.settings.map(x => x.key).sort()).toEqual(['shared_folder_id', 'shared_folder_id:1']);
+  expect(exp1.settings.some(x => x.key === 'shared_folder_id')).toBe(true);
+  expect(exp1.settings.some(x => x.key === 'theme')).toBe(true);
+  expect(exp1.settings.some(x => x.key === `shared_folder_id:${idOf('tier1')}`)).toBe(true);
+  expect(exp1.settings.some(x => x.key.endsWith(`:${idOf('tier2')}`))).toBe(false);
 
   // Import Tier 2: baris milik master lain dilewati, baris sendiri di-upsert
   const evilDump = {
@@ -342,8 +346,63 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(still1.accounts.map(a => a.email)).toEqual(['owner1@drive.test']);
   expect(still1.settings.find(x => x.key === 'shared_folder_id').value).toBe('FOLDER-T1-BARU');
   expect(still1.users.find(u => u.username === 'slave1').password_hash).toBe('hash-root');
-  // theme global tidak ikut terganti
-  expect((await req('GET', '/api/settings', { cookie: c1 })).data.theme).toBe('dark');
+  // theme global (milik Tier 1) ikut terganti oleh import Tier 1, milik Tier 2 tidak tersentuh
+  expect((await req('GET', '/api/settings', { cookie: c1 })).data.theme).toBe('hacker');
+  expect((await req('GET', '/api/settings', { cookie: c2 })).data.theme).toBe('dark');
   // jumlah master tetap 2
   expect((await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'master'").first()).n).toBe(2);
+
+  // 16. Log, activity, jobs, settings tidak bocor antar master
+  const T1 = idOf('tier1'), T2 = idOf('tier2');
+  await db.prepare('INSERT INTO system_log (level, message, user_id) VALUES (?, ?, ?)').bind('info', 'milik tier1', T1).run();
+  await db.prepare('INSERT INTO system_log (level, message, user_id) VALUES (?, ?, ?)').bind('info', 'milik tier2', T2).run();
+  await db.prepare('INSERT INTO system_log (level, message, user_id) VALUES (?, ?, ?)').bind('info', 'global lama', null).run();
+
+  const logs2 = (await req('GET', '/api/logs', { cookie: c2 })).data;
+  expect(logs2.results.some(r => r.message === 'milik tier1')).toBe(false);
+  expect(logs2.results.some(r => r.message === 'global lama')).toBe(false);
+  expect(logs2.results.some(r => r.message === 'milik tier2')).toBe(true);
+  const logs1 = (await req('GET', '/api/logs', { cookie: c1 })).data;
+  expect(logs1.results.some(r => r.message === 'milik tier1')).toBe(true);
+  expect(logs1.results.some(r => r.message === 'global lama')).toBe(true);
+
+  // hapus log oleh Tier 2 hanya membersihkan irisannya
+  r = await req('DELETE', '/api/logs', { cookie: c2 });
+  expect(r.status).toBe(200);
+  expect((await db.prepare('SELECT COUNT(*) n FROM system_log WHERE message = ?').bind('milik tier1').first()).n).toBe(1);
+  expect((await db.prepare('SELECT COUNT(*) n FROM system_log WHERE message = ?').bind('milik tier2').first()).n).toBe(0);
+  expect((await db.prepare('SELECT COUNT(*) n FROM system_log WHERE message = ?').bind('global lama').first()).n).toBe(1);
+
+  // activity: baris root tidak terlihat di Tier 2
+  await db.prepare('INSERT INTO activity_log (user_id, username, action, detail) VALUES (?, ?, ?, ?)').bind(null, 'sistem', 'global-act', null).run();
+  await db.prepare('INSERT INTO activity_log (user_id, username, action) VALUES (?, ?, ?)').bind(T1, 'tier1', 'login').run();
+  const actT2 = (await req('GET', '/api/activity', { cookie: c2 })).data;
+  expect(actT2.results.some(a => a.username === 'tier1')).toBe(false);
+  expect(actT2.results.some(a => a.user_id == null)).toBe(false);
+  const actT1 = (await req('GET', '/api/activity', { cookie: c1 })).data;
+  expect(actT1.results.some(a => a.username === 'tier1')).toBe(true);
+  expect(actT1.results.some(a => a.user_id == null)).toBe(true);
+
+  // jobs (halaman Transfer): Tier 2 hanya melihat pekerjaannya sendiri
+  await db.prepare("INSERT INTO jobs (id, type, label, status, created_by) VALUES ('j-t1', 'upload', 't1', 'done', ?)").bind(T1).run();
+  await db.prepare("INSERT INTO jobs (id, type, label, status, created_by) VALUES ('j-t2', 'upload', 't2', 'done', ?)").bind(T2).run();
+  const jobs2 = (await req('GET', '/api/jobs', { cookie: c2 })).data;
+  expect(jobs2.map(j => j.id)).toEqual(['j-t2']);
+  const jobs1 = (await req('GET', '/api/jobs', { cookie: c1 })).data;
+  expect(jobs1.map(j => j.id).sort()).toEqual(['j-t1', 'j-t2']);
+  expect((await req('GET', '/api/jobs/j-t1', { cookie: c2 })).status).toBe(403);
+  r = await req('DELETE', '/api/jobs', { cookie: c2 });
+  expect(r.status).toBe(200);
+  expect((await db.prepare('SELECT COUNT(*) n FROM jobs WHERE id = ?').bind('j-t1').first()).n).toBe(1);
+  expect((await db.prepare('SELECT COUNT(*) n FROM jobs WHERE id = ?').bind('j-t2').first()).n).toBe(0);
+
+  // settings: Tier 2 kosong (hanya kuncinya sendiri), tidak mewarisi Tier 1
+  r = await req('PUT', '/api/settings', { cookie: c1, body: { timezone: 'Asia/Jakarta' } });
+  expect(r.status).toBe(200);
+  const set2 = (await req('GET', '/api/settings', { cookie: c2 })).data;
+  expect(set2.timezone).toBeUndefined();
+  expect(set2.google_client_secret).toBe('t2-secret'); // milik Tier 2 (langkah 9), bukan Tier 1
+  const set1 = (await req('GET', '/api/settings', { cookie: c1 })).data;
+  expect(set1.timezone).toBe('Asia/Jakarta');
+  expect(set1.google_client_secret).toBeUndefined();
 });
