@@ -85,27 +85,33 @@ settings.post('/keepalive', async (c) => {
   return c.json({ success: true, results });
 });
 
-// Root = seluruh database. Master Tier 2 = hanya irisan miliknya sendiri,
-// supaya export tidak membocorkan dan import tidak menimpa data master lain.
+// Semua master hanya mengexport/mengimport irisan miliknya sendiri, supaya
+// tidak membocorkan dan tidak menimpa data master lain.
+// Root memegang data legacy tanpa owner (owner_id/parent_id NULL).
 async function sliceSql(table, user) {
   const root = user.parent_id == null;
-  if (root) {
-    return table === 'users'
-      ? { sql: `SELECT * FROM users WHERE role != 'master'`, bind: [] }
-      : { sql: `SELECT * FROM ${table}`, bind: [] };
-  }
   const me = user.id;
   switch (table) {
     case 'accounts':
-      return { sql: `SELECT * FROM accounts WHERE owner_id = ?`, bind: [me] };
+      return root
+        ? { sql: `SELECT * FROM accounts WHERE owner_id = ? OR owner_id IS NULL`, bind: [me] }
+        : { sql: `SELECT * FROM accounts WHERE owner_id = ?`, bind: [me] };
     case 'settings':
-      return { sql: `SELECT * FROM settings WHERE key = ?`, bind: [`shared_folder_id:${me}`] };
+      return root
+        ? { sql: `SELECT * FROM settings WHERE key IN (?, ?)`, bind: ['shared_folder_id', `shared_folder_id:${me}`] }
+        : { sql: `SELECT * FROM settings WHERE key = ?`, bind: [`shared_folder_id:${me}`] };
     case 'users':
-      return { sql: `SELECT * FROM users WHERE role != 'master' AND parent_id = ?`, bind: [me] };
+      return root
+        ? { sql: `SELECT * FROM users WHERE role != 'master' AND (parent_id = ? OR parent_id IS NULL)`, bind: [me] }
+        : { sql: `SELECT * FROM users WHERE role != 'master' AND parent_id = ?`, bind: [me] };
     case 'user_permissions':
-      return { sql: `SELECT * FROM user_permissions WHERE user_id IN (SELECT id FROM users WHERE parent_id = ?)`, bind: [me] };
+      return root
+        ? { sql: `SELECT * FROM user_permissions WHERE user_id IN (SELECT id FROM users WHERE role != 'master' AND (parent_id = ? OR parent_id IS NULL))`, bind: [me] }
+        : { sql: `SELECT * FROM user_permissions WHERE user_id IN (SELECT id FROM users WHERE parent_id = ?)`, bind: [me] };
     case 'file_owners':
-      return { sql: `SELECT * FROM file_owners WHERE account_id IN (SELECT id FROM accounts WHERE owner_id = ?)`, bind: [me] };
+      return root
+        ? { sql: `SELECT * FROM file_owners WHERE account_id IN (SELECT id FROM accounts WHERE owner_id = ? OR owner_id IS NULL)`, bind: [me] }
+        : { sql: `SELECT * FROM file_owners WHERE account_id IN (SELECT id FROM accounts WHERE owner_id = ?)`, bind: [me] };
     default:
       return { sql: `SELECT * FROM ${table} WHERE 0`, bind: [] };
   }
@@ -133,10 +139,14 @@ settings.get('/export-db', async (c) => {
   return c.json(dump);
 });
 
-// Import Master Tier 2: upsert hanya baris miliknya — tidak ada DELETE
-// tabel, tidak menyentuh akun/user/settings master lain.
+// Import: upsert hanya irisan miliknya — tidak ada DELETE tabel, tidak
+// menyentuh akun/user/settings master lain. Berlaku untuk root maupun Tier 2.
 async function importOwnedDump(db, user, dump) {
   const me = user.id;
+  const root = user.parent_id == null;
+  // root: pertahankan NULL legacy, paksa milik sendiri untuk nilai lain
+  const own = v => (root ? (v == null ? null : me) : me);
+  const allowedKey = key => key === `shared_folder_id:${me}` || (root && key === 'shared_folder_id');
   const report = { accounts: 0, users: 0, settings: 0, file_owners: 0, user_permissions: 0, skipped: 0 };
 
   // 1. users: cocokkan per username dalam subpohon; master dipaksa jadi slave
@@ -144,10 +154,10 @@ async function importOwnedDump(db, user, dump) {
   for (const row of dump.users || []) {
     if (!row || row.role === 'master' || !row.username) { report.skipped++; continue; }
     const found = await db.prepare('SELECT id, parent_id FROM users WHERE username = ?').bind(row.username).first();
-    const inMine = found && (found.id === me || found.parent_id === me);
+    const inMine = found && (found.id === me || found.parent_id === me || (root && found.parent_id == null));
     if (found && !inMine) { report.skipped++; continue; } // username milik master lain
     const keys = Object.keys(row).filter(k => k !== 'id');
-    const val = k => (k === 'parent_id' ? me : k === 'role' ? 'slave' : row[k]);
+    const val = k => (k === 'parent_id' ? own(row[k]) : k === 'role' ? 'slave' : row[k]);
     if (found) {
       const setSql = keys.map(k => `${k} = ?`).join(', ');
       await db.prepare(`UPDATE users SET ${setSql} WHERE id = ?`).bind(...keys.map(val), found.id).run();
@@ -178,9 +188,9 @@ async function importOwnedDump(db, user, dump) {
   for (const row of dump.accounts || []) {
     if (!row || !row.email) { report.skipped++; continue; }
     const byEmail = await db.prepare('SELECT id, owner_id FROM accounts WHERE email = ?').bind(row.email).first();
-    if (byEmail && byEmail.owner_id !== me) { report.skipped++; continue; }
+    if (byEmail && !(byEmail.owner_id === me || (root && byEmail.owner_id == null))) { report.skipped++; continue; }
     const keys = Object.keys(row).filter(k => k !== 'id');
-    const val = k => (k === 'owner_id' ? me : row[k]);
+    const val = k => (k === 'owner_id' ? own(row[k]) : row[k]);
     if (byEmail) {
       const setSql = keys.map(k => `${k} = ?`).join(', ');
       await db.prepare(`UPDATE accounts SET ${setSql} WHERE id = ?`).bind(...keys.map(val), byEmail.id).run();
@@ -195,10 +205,9 @@ async function importOwnedDump(db, user, dump) {
   }
 
   // 4. settings: hanya kunci folder share milik sendiri
-  const myFolderKey = `shared_folder_id:${me}`;
   for (const row of dump.settings || []) {
-    if (!row || row.key !== myFolderKey) { report.skipped++; continue; }
-    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind(myFolderKey, row.value).run();
+    if (!row || !allowedKey(row.key)) { report.skipped++; continue; }
+    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind(row.key, row.value).run();
     report.settings++;
   }
 
@@ -221,41 +230,13 @@ settings.post('/import-db', async (c) => {
   if (err) return err;
 
   const db = c.get("db");
-  const { tables: selectedTables, data: dump } = await c.req.json();
-  const tables = selectedTables || Object.keys(dump || {});
-
-  // Tier 2: merge irisan miliknya saja (lihat importOwnedDump)
-  if (user.parent_id != null) {
-    const report = await importOwnedDump(db, user, dump || {});
-    return c.json({ success: true, scope: 'owned', report });
+  const { tables: selectedTables, data: rawDump } = await c.req.json();
+  const dump = {};
+  for (const t of (selectedTables || Object.keys(rawDump || {}))) {
+    if (EXPORT_TABLES.includes(t) && Array.isArray(rawDump?.[t])) dump[t] = rawDump[t];
   }
-
-  // Tier 1: restore penuh seperti sebelumnya
-  for (const table of tables) {
-    if (!EXPORT_TABLES.includes(table)) continue;
-    if (!dump[table] || !Array.isArray(dump[table])) continue;
-
-    if (table === 'users') {
-      await db.prepare(`DELETE FROM ${table} WHERE role != 'master'`).run();
-      for (const row of dump[table]) {
-        if (row.role === 'master') continue;
-        const keys = Object.keys(row);
-        const placeholders = keys.map(() => '?').join(', ');
-        const values = keys.map(k => row[k]);
-        await db.prepare(`INSERT OR REPLACE INTO ${table} (${keys.join(', ')}) VALUES (${placeholders})`).bind(...values).run();
-      }
-    } else {
-      await db.prepare(`DELETE FROM ${table}`).run();
-      for (const row of dump[table]) {
-        const keys = Object.keys(row);
-        const placeholders = keys.map(() => '?').join(', ');
-        const values = keys.map(k => row[k]);
-        await db.prepare(`INSERT OR REPLACE INTO ${table} (${keys.join(', ')}) VALUES (${placeholders})`).bind(...values).run();
-      }
-    }
-  }
-
-  return c.json({ success: true, scope: 'full' });
+  const report = await importOwnedDump(db, user, dump);
+  return c.json({ success: true, scope: 'owned', report });
 });
 
 export default settings;

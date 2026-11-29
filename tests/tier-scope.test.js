@@ -251,8 +251,11 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(exp2.users.map(u => u.username)).toEqual(['slave2']);
   expect(exp2.settings.map(x => x.key)).toEqual([`shared_folder_id:${idOf('tier2')}`]);
 
+  // Tier 1 juga terbatas irisannya sendiri: akun/user milik Tier 2 tidak ikut
   const exp1 = (await req('GET', '/api/settings/export-db', { cookie: c1 })).data;
-  expect(exp1.accounts.map(a => a.email).sort()).toEqual(['owner1@drive.test', 'owner2@drive.test']);
+  expect(exp1.accounts.map(a => a.email)).toEqual(['owner1@drive.test']);
+  expect(exp1.users.map(u => u.username)).toEqual(['slave1']);
+  expect(exp1.settings.map(x => x.key).sort()).toEqual(['shared_folder_id', 'shared_folder_id:1']);
 
   // Import Tier 2: baris milik master lain dilewati, baris sendiri di-upsert
   const evilDump = {
@@ -312,4 +315,35 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(baruUser.role).toBe('slave');
   const foBaru = (await db.prepare('SELECT account_id FROM file_owners WHERE file_id = ?').bind('file-baru').first());
   expect(foBaru.account_id).toBe(baruAcc.id);
+
+  // 15. Import Tier 1 pun hanya irisannya — data Tier 2 tidak tersentuh
+  const imp1 = await req('POST', '/api/settings/import-db', { cookie: c1, body: { data: {
+    accounts: [
+      { id: owner2Id, email: 'owner2@drive.test', access_token: 'dicuri', refresh_token: 'x', token_expiry: 1, owner_id: idOf('tier2') },
+    ],
+    settings: [
+      { key: 'theme', value: 'hacker' },                    // kunci global di luar irisan
+      { key: 'shared_folder_id', value: 'FOLDER-T1-BARU' }, // irisan root (legacy)
+    ],
+    users: [
+      { username: 'tier2', role: 'master', password_hash: 'x' },               // master dilewati
+      { username: 'slave2', role: 'slave', password_hash: 'dicuri', parent_id: idOf('tier2') }, // user Tier 2
+      { username: 'slave1', role: 'slave', password_hash: 'hash-root', parent_id: idOf('tier1') },
+    ],
+  } } });
+  expect(imp1.status).toBe(200);
+  expect(imp1.data.scope).toBe('owned');
+
+  const still2 = (await req('GET', '/api/settings/export-db', { cookie: c2 })).data;
+  expect(still2.accounts.find(a => a.email === 'owner2@drive.test').access_token).toBe('t2-new');
+  expect(still2.users.find(u => u.username === 'slave2').password_hash).toBe('hash-baru');
+
+  const still1 = (await req('GET', '/api/settings/export-db', { cookie: c1 })).data;
+  expect(still1.accounts.map(a => a.email)).toEqual(['owner1@drive.test']);
+  expect(still1.settings.find(x => x.key === 'shared_folder_id').value).toBe('FOLDER-T1-BARU');
+  expect(still1.users.find(u => u.username === 'slave1').password_hash).toBe('hash-root');
+  // theme global tidak ikut terganti
+  expect((await req('GET', '/api/settings', { cookie: c1 })).data.theme).toBe('dark');
+  // jumlah master tetap 2
+  expect((await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'master'").first()).n).toBe(2);
 });
