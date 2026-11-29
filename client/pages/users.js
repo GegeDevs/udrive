@@ -217,11 +217,16 @@ export function renderUsersPage() {
       </div>
       <div id="tier2-features-card" class="hidden mb-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-4">
         <div class="flex items-center justify-between mb-1">
-          <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Fitur untuk Tier 2</h3>
+          <button id="tier2-features-toggle" class="flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100 hover:text-blue-600 dark:hover:text-blue-400">
+            <span class="material-icons-outlined text-base" id="tier2-features-chevron">expand_more</span>
+            Fitur untuk Tier 2
+          </button>
           <button id="tier2-features-save" class="btn-primary text-sm">Simpan</button>
         </div>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Fitur wajib selalu aktif untuk Tier 2 dan tidak bisa dimatikan. Fitur lain bisa di-enable/disable untuk semua Tier 2.</p>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2" id="tier2-features-list"></div>
+        <div id="tier2-features-body" class="hidden">
+          <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Fitur wajib selalu aktif untuk Tier 2 dan tidak bisa dimatikan. Fitur lain bisa di-enable/disable untuk semua Tier 2.</p>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2" id="tier2-features-list"></div>
+        </div>
       </div>
       <div id="users-list">
         <div class="flex items-center justify-center h-32">
@@ -316,9 +321,14 @@ export function renderUsersPage() {
     applyAddCap(); // Tier 2: induk = diri sendiri, kapabilitas ikut restricted_features
   }
 
-  // Pengaturan fitur Tier 2 — hanya Tier 1
+  // Pengaturan fitur Tier 2 — hanya Tier 1 (default collapsed)
   if (me?.role === 'master' && me?.parent_id == null) {
     main.querySelector('#tier2-features-card').classList.remove('hidden');
+    main.querySelector('#tier2-features-toggle').addEventListener('click', () => {
+      const body = main.querySelector('#tier2-features-body');
+      const open = body.classList.toggle('hidden') === false;
+      main.querySelector('#tier2-features-chevron').textContent = open ? 'expand_less' : 'expand_more';
+    });
     const LABELS = {
       'my-drive': 'My Drive', transfers: 'Transfers', progress: 'Progress', trash: 'Trash',
       accounts: 'Accounts', settings: 'Settings', users: 'Users', activity: 'Activity', logs: 'Logs',
