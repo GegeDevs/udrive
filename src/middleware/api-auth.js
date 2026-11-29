@@ -7,6 +7,25 @@ const API_PERMISSIONS = [
   'api:accounts:read'
 ];
 
+// Cek sakelar API: kunci terikat pemiliknya; kunci root/legacy ikut sakelar global
+async function apiEnabledFor(db, userId) {
+  if (userId != null) {
+    const owner = await db.prepare('SELECT role, parent_id FROM users WHERE id = ?').bind(userId).first();
+    if (owner) {
+      const ownerId = owner.role === 'master' ? userId : (owner.parent_id ?? 1);
+      const own = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(`api_enabled:${ownerId}`).first();
+      if (own && own.value === '0') return false;
+      // Fitur API Access Tier 2 dimatikan Tier 1 → kunci Tier 2 ikut mati
+      if ((await tier2DisabledFeatures(db, owner)).includes('api-access')) return false;
+      if (own) return true;
+    }
+  }
+  const g = await db.prepare("SELECT value FROM settings WHERE key = 'api_enabled'").first();
+  return !g || g.value !== '0';
+}
+
+import { tier2DisabledFeatures } from './auth.js';
+
 async function hashKey(key) {
   const encoder = new TextEncoder();
   const data = encoder.encode(key);
@@ -26,9 +45,8 @@ export async function authenticateApiKey(db, request) {
   // Check expiry
   if (apiKey.expires_at && new Date(apiKey.expires_at) < new Date()) return null;
 
-  // Check global API enabled
-  const apiEnabled = await db.prepare("SELECT value FROM settings WHERE key = 'api_enabled'").first();
-  if (apiEnabled && apiEnabled.value === '0') return null;
+  // API on/off per pemilik key (`api_enabled:<owner>`), fallback ke global (switch Tier 1)
+  if (!(await apiEnabledFor(db, apiKey.user_id))) return null;
 
   // Update last used
   await db.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?").bind(apiKey.id).run();

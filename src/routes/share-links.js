@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { requireAuth, requirePermission, scoped, createdFilter } from '../middleware/auth.js';
+import { requireAuth, requirePermission, scoped, createdFilter, tier2DisabledFeatures } from '../middleware/auth.js';
 import * as drive from '../services/google-drive.js';
 import { hashPassword, verifyPassword } from '../services/password.js';
 
@@ -9,6 +9,14 @@ const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 
 export const shareLinkPublic = new Hono();
 export const shareLinkAdmin = new Hono();
+
+// Fitur File Share Tier 2 — manajemen link folder ikut dimatikan
+shareLinkAdmin.use('*', async (c, next) => {
+  if ((await tier2DisabledFeatures(c.get('db'), c.get('user'))).includes('file-share')) {
+    return c.json({ error: 'File Share is disabled for Tier 2' }, 403);
+  }
+  await next();
+});
 
 function generateToken() {
   const array = new Uint8Array(12);

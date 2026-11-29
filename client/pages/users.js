@@ -86,6 +86,8 @@ const PERMISSION_GROUPS = [
   }
 ];
 
+let cachedUsers = [];
+
 function renderPermissionGroups(prefix, checkedPerms = [], allChecked = true) {
   return PERMISSION_GROUPS.map(group => {
     const groupPerms = group.permissions.map(p => p.key);
@@ -175,6 +177,14 @@ export function renderUsersPage() {
           </button>
         </div>
       </div>
+      <div id="tier2-features-card" class="hidden mb-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-4">
+        <div class="flex items-center justify-between mb-1">
+          <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Fitur untuk Tier 2</h3>
+          <button id="tier2-features-save" class="btn-primary text-sm">Simpan</button>
+        </div>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Fitur wajib selalu aktif untuk Tier 2 dan tidak bisa dimatikan. Fitur lain bisa di-enable/disable untuk semua Tier 2.</p>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2" id="tier2-features-list"></div>
+      </div>
       <div id="users-list">
         <div class="flex items-center justify-center h-32">
           <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
@@ -194,6 +204,11 @@ export function renderUsersPage() {
               <option value="slave">Slave</option>
               <option value="master">Master Tier 2 (own drive database)</option>
             </select>
+          </div>
+          <div id="new-user-parent-row" class="hidden">
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Parent Master</label>
+            <select id="new-user-parent" class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"></select>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Slave permissions follow the selected Master's capabilities.</p>
           </div>
           <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Username</label>
@@ -237,18 +252,60 @@ export function renderUsersPage() {
 
   // Hanya Tier 1 yang boleh membuat Master Tier 2
   const me = getCurrentUser();
+  const fillParentOptions = () => {
+    const sel = main.querySelector('#new-user-parent');
+    const masters = cachedUsers.filter(u => u.role === 'master')
+      .sort((a, b) => (a.parent_id == null ? -1 : 1) - (b.parent_id == null ? -1 : 1));
+    sel.innerHTML = masters.map(u => `<option value="${u.id}">${escapeHtml(u.username)}${u.parent_id == null ? ' — Tier 1 (saat ini)' : ' — Tier 2'}</option>`).join('');
+  };
   if (me?.role === 'master' && me?.parent_id == null) {
     main.querySelector('#new-user-role-row').classList.remove('hidden');
     main.querySelector('#new-user-role').addEventListener('change', (e) => {
       const isMaster = e.target.value === 'master';
       main.querySelector('#add-user-title').textContent = isMaster ? 'Add Master Tier 2' : 'Add Slave User';
       newPermsContainer.classList.toggle('hidden', isMaster);
+      const parentRow = main.querySelector('#new-user-parent-row');
+      parentRow.classList.toggle('hidden', isMaster);
+      if (!isMaster) fillParentOptions();
     });
+  }
+
+  // Pengaturan fitur Tier 2 — hanya Tier 1
+  if (me?.role === 'master' && me?.parent_id == null) {
+    main.querySelector('#tier2-features-card').classList.remove('hidden');
+    const LABELS = {
+      'my-drive': 'My Drive', transfers: 'Transfers', progress: 'Progress', trash: 'Trash',
+      accounts: 'Accounts', settings: 'Settings', users: 'Users', activity: 'Activity', logs: 'Logs',
+      'api-access': 'API Access', 'api-docs': 'API Docs', 'file-share': 'File Share'
+    };
+    (async () => {
+      try {
+        const f = await api('/api/users/tier2-features');
+        const disabled = new Set(f.disabled || []);
+        const list = main.querySelector('#tier2-features-list');
+        list.innerHTML =
+          f.mandatory.map(id => `<label class="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"><input type="checkbox" checked disabled class="rounded"> ${LABELS[id] || id} <span class="text-[10px] uppercase opacity-70">wajib</span></label>`).join('') +
+          f.optional.map(id => `<label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"><input type="checkbox" data-feature="${id}" ${disabled.has(id) ? '' : 'checked'} class="rounded"> ${LABELS[id] || id}</label>`).join('');
+      } catch {
+        // diamkan — kartu tetap tampil tanpa isi
+      }
+      main.querySelector('#tier2-features-save').addEventListener('click', async () => {
+        const off = [...main.querySelectorAll('#tier2-features-list input[data-feature]')].filter(x => !x.checked).map(x => x.dataset.feature);
+        try {
+          await api('/api/users/tier2-features', { method: 'PUT', body: JSON.stringify({ disabled: off }) });
+          showToast('Fitur Tier 2 diperbarui', 'success');
+          loadUsers();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    })();
   }
 
   loadUsers();
 
   main.querySelector('#btn-add-user').addEventListener('click', () => {
+    if (me?.role === 'master' && me?.parent_id == null && document.getElementById('new-user-role').value === 'slave') fillParentOptions();
     document.getElementById('add-user-modal').classList.remove('hidden');
   });
 
@@ -268,7 +325,13 @@ export function renderUsersPage() {
 
     try {
       const role = document.getElementById('new-user-role')?.value || 'slave';
-      await api('/api/users', { method: 'POST', body: JSON.stringify({ username, password, permissions, role }) });
+      const body = { username, password, permissions, role };
+      // Tier 1 memilih induk (diri sendiri atau Tier 2); server mengabaikan parent_id untuk Tier 2
+      if (role === 'slave' && me?.parent_id == null) {
+        const pid = Number(document.getElementById('new-user-parent')?.value);
+        if (pid) body.parent_id = pid;
+      }
+      await api('/api/users', { method: 'POST', body: JSON.stringify(body) });
       showToast('User created', 'success');
       document.getElementById('add-user-modal').classList.add('hidden');
       document.getElementById('new-user-username').value = '';
@@ -289,6 +352,7 @@ async function loadUsers() {
 
   try {
     const users = await api('/api/users');
+    cachedUsers = users;
     document.getElementById('users-count').textContent = `(${users.length})`;
 
     const me = getCurrentUser();
@@ -344,6 +408,9 @@ async function loadUsers() {
             ` : `
               <div class="text-xs text-gray-500 dark:text-gray-400 mb-3">Full access</div>
               <div class="flex items-center gap-2 mt-auto">
+                <button class="btn-chip btn-edit-perms" data-id="${user.id}" data-username="${escapeHtml(user.username)}" data-master="1">
+                  Edit Permissions
+                </button>
                 <span class="flex-1"></span>
                 ${iconBtn('btn-rename', 'edit', user, 'Change username')}
                 ${iconBtn('btn-change-pw', 'key', user, 'Change password')}
@@ -357,7 +424,7 @@ async function loadUsers() {
     `;
 
     container.querySelectorAll('.btn-edit-perms').forEach(btn => {
-      btn.addEventListener('click', () => openEditPerms(btn.dataset.id, btn.dataset.username));
+      btn.addEventListener('click', () => openEditPerms(btn.dataset.id, btn.dataset.username, btn.dataset.master === '1'));
     });
 
     container.querySelectorAll('.btn-delete-user').forEach(btn => {
@@ -454,25 +521,33 @@ async function loadUsers() {
   }
 }
 
-async function openEditPerms(userId, username) {
+async function openEditPerms(userId, username, isMaster = false) {
   const modal = document.getElementById('edit-perms-modal');
   const listContainer = document.getElementById('edit-perms-list');
-  document.getElementById('edit-perms-username').textContent = username;
+  // Master = full access implicit, server menolak simpan → modal baca-saja
+  document.getElementById('edit-perms-username').textContent = isMaster ? `${username} — Master: full access (read-only)` : username;
 
   let perms;
-  try {
-    perms = await api(`/api/users/${userId}/permissions`);
-  } catch (err) {
-    showToast(err.message, 'error');
-    return;
+  if (isMaster) {
+    perms = PERMISSION_GROUPS.flatMap(g => g.permissions.map(p => p.key));
+  } else {
+    try {
+      perms = await api(`/api/users/${userId}/permissions`);
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
   }
 
   listContainer.innerHTML = renderPermissionGroups('edit', perms, false);
   bindPermissionGroupEvents(listContainer, 'edit');
+  if (isMaster) listContainer.querySelectorAll('input').forEach(cb => { cb.disabled = true; });
 
   modal.classList.remove('hidden');
 
   const saveBtn = document.getElementById('edit-perms-save');
+  saveBtn.style.display = isMaster ? 'none' : ''; // inline: .btn-primary pakai @apply flex, kelas hidden kalah
+  if (isMaster) return;
   const newSaveBtn = saveBtn.cloneNode(true);
   saveBtn.parentNode.replaceChild(newSaveBtn, saveBtn);
 

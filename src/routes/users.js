@@ -1,9 +1,13 @@
 import { Hono } from 'hono';
 import { hashPassword, verifyPassword } from '../services/password.js';
-import { requireAuth, requireAnyMaster, createSession, deleteSession, subtreeIds, ALL_PERMISSIONS, PERMISSION_GROUPS } from '../middleware/auth.js';
+import { requireAuth, requireMaster, requireAnyMaster, createSession, deleteSession, subtreeIds, tier2DisabledFeatures, ALL_PERMISSIONS, PERMISSION_GROUPS } from '../middleware/auth.js';
 import { logActivity } from '../services/logger.js';
 
 const users = new Hono();
+
+// Fitur wajib Tier 2 (tak bisa dimatikan) vs fitur yang boleh dimatikan Tier 1
+const TIER2_MANDATORY = ['my-drive', 'transfers', 'progress', 'trash', 'accounts', 'settings', 'users', 'activity', 'logs'];
+const TIER2_OPTIONAL = ['api-access', 'api-docs', 'file-share'];
 
 // Tier 1 = tanpa induk, Tier 2 = master ber-induk, Slave = ber-induk
 function tierOf(u) {
@@ -74,7 +78,35 @@ users.get('/me', async (c) => {
   const user = c.get('user');
   const err = requireAuth(c, user);
   if (err) return err;
-  return c.json({ id: user.id, username: user.username, role: user.role, parent_id: user.parent_id ?? null, permissions: user.permissions });
+  const restricted_features = await tier2DisabledFeatures(c.get('db'), user);
+  return c.json({ id: user.id, username: user.username, role: user.role, parent_id: user.parent_id ?? null, permissions: user.permissions, restricted_features });
+});
+
+// Daftar fitur Tier 2: Tier 1 membaca/mengubah; fitur wajib ditolak dimatikan
+users.get('/tier2-features', async (c) => {
+  const user = c.get('user');
+  let err = requireAuth(c, user);
+  if (err) return err;
+  err = requireMaster(c, user);
+  if (err) return err;
+  const disabled = await tier2DisabledFeatures(c.get('db'), user);
+  return c.json({ mandatory: TIER2_MANDATORY, optional: TIER2_OPTIONAL, disabled });
+});
+
+users.put('/tier2-features', async (c) => {
+  const user = c.get('user');
+  let err = requireAuth(c, user);
+  if (err) return err;
+  err = requireMaster(c, user);
+  if (err) return err;
+  const { disabled } = await c.req.json();
+  if (!Array.isArray(disabled) || disabled.some(f => !TIER2_OPTIONAL.includes(f))) {
+    return c.json({ error: 'Mandatory features cannot be disabled' }, 400);
+  }
+  const db = c.get('db');
+  await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+    .bind('tier2_disabled_features', JSON.stringify(disabled)).run();
+  return c.json({ success: true });
 });
 
 users.get('/', async (c) => {
@@ -112,7 +144,7 @@ users.post('/', async (c) => {
   if (err) return err;
 
   const db = c.get("db");
-  const { username, password, permissions, role } = await c.req.json();
+  const { username, password, permissions, role, parent_id } = await c.req.json();
   if (!username || !password) return c.json({ error: 'Username and password required' }, 400);
   if (password.length < 4) return c.json({ error: 'Password must be at least 4 characters' }, 400);
 
@@ -122,17 +154,30 @@ users.post('/', async (c) => {
     return c.json({ error: 'Only Tier 1 can create a Tier 2 master' }, 403);
   }
 
+  // Induk Slave: Tier 1 boleh memilih diri sendiri atau Master Tier 2; Tier 2 selalu diri sendiri
+  let parentId = user.id;
+  if (user.parent_id == null && newRole === 'slave' && parent_id != null) {
+    const target = await db.prepare('SELECT id, role, parent_id FROM users WHERE id = ?').bind(parent_id).first();
+    if (!target || target.role !== 'master' || (target.parent_id == null && target.id !== user.id)) {
+      return c.json({ error: 'Parent must be a master (Tier 1 or Tier 2)' }, 400);
+    }
+    parentId = target.id;
+  }
+
   const existing = await db.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
   if (existing) return c.json({ error: 'Username already exists' }, 409);
 
   const hash = await hashPassword(password);
   const result = await db.prepare('INSERT INTO users (username, password_hash, role, parent_id) VALUES (?, ?, ?, ?)')
-    .bind(username, hash, newRole, user.id).run();
+    .bind(username, hash, newRole, parentId).run();
   const newId = result.meta.last_row_id;
 
   if (newRole === 'slave' && permissions && Array.isArray(permissions)) {
+    // Kapabilitas Master induk: master = semua izin (lihat GET /); izin slave tak boleh melebihi induknya
+    const parentRow = await db.prepare('SELECT role FROM users WHERE id = ?').bind(parentId).first();
+    const cap = parentRow?.role === 'master' ? ALL_PERMISSIONS : [];
     for (const perm of permissions) {
-      if (ALL_PERMISSIONS.includes(perm)) {
+      if (cap.includes(perm)) {
         await db.prepare('INSERT OR IGNORE INTO user_permissions (user_id, permission) VALUES (?, ?)').bind(newId, perm).run();
       }
     }

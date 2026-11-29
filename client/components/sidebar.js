@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { renderStorageBar } from './storage-bar.js';
-import { hasPageAccess, hasPermission, isTier2 } from '../auth-state.js';
+import { hasPageAccess, hasPermission, canUseFeature } from '../auth-state.js';
 import { getTransferState, onTransferChange } from './transfer-panel.js';
 
 export async function renderSidebar() {
@@ -36,9 +36,9 @@ export function updateSidebarContent(sidebar, totalUsed, totalLimit, collapsed) 
   if (hasPermission('admin:view_users')) navItems.push({ path: '/users', icon: 'admin_panel_settings', label: 'Users' });
   if (hasPermission('admin:view_activity')) navItems.push({ path: '/activity', icon: 'history', label: 'Activity' });
   if (hasPermission('admin:view_logs')) navItems.push({ path: '/logs', icon: 'terminal', label: 'Logs' });
-  if (hasPermission('admin:manage_api')) navItems.push({ path: '/api-access', icon: 'vpn_key', label: 'API Access' });
-  if (hasPermission('admin:view_api_docs')) navItems.push({ path: '/api-docs', icon: 'menu_book', label: 'API Docs' });
-  if (hasPageAccess('share') && !isTier2()) navItems.push({ path: '/file-share', icon: 'share', label: 'File Share' });
+  if (hasPermission('admin:manage_api') && canUseFeature('api-access')) navItems.push({ path: '/api-access', icon: 'vpn_key', label: 'API Access' });
+  if (hasPermission('admin:view_api_docs') && canUseFeature('api-docs')) navItems.push({ path: '/api-docs', icon: 'menu_book', label: 'API Docs' });
+  if (hasPageAccess('share') && canUseFeature('file-share')) navItems.push({ path: '/file-share', icon: 'share', label: 'File Share' });
 
   if (collapsed) {
     const percent = totalLimit > 0 ? Math.min((totalUsed / totalLimit) * 100, 100) : 0;

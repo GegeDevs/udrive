@@ -1,8 +1,15 @@
 import { Hono } from 'hono';
-import { requireAuth, requireAnyMaster } from '../middleware/auth.js';
+import { requireAuth, requireAnyMaster, tier2DisabledFeatures } from '../middleware/auth.js';
 import { generateApiKey, API_PERMISSIONS } from '../middleware/api-auth.js';
 
 const apiKeys = new Hono();
+
+// Tier 1 boleh mematikan fitur API Access untuk Tier 2 (semua rute manajemen key)
+apiKeys.use('*', async (c, next) => {
+  const disabled = await tier2DisabledFeatures(c.get('db'), c.get('user'));
+  if (disabled.includes('api-access')) return c.json({ error: 'API Access is disabled for Tier 2' }, 403);
+  await next();
+});
 
 // Kunci milik subpohon caller (user_id null = kunci global lama, hanya Tier 1)
 async function inMySubtree(db, user, keyUserId) {
@@ -70,7 +77,7 @@ apiKeys.patch('/:id', async (c) => {
   if (user.parent_id != null && !await inMySubtree(db, user, existing.user_id)) return c.json({ error: 'API key not found' }, 404);
 
   const name = body.name || existing.name;
-  const permissions = body.permissions ? JSON.stringify(body.permissions.filter(p => API_PERMISSIONS.includes(p))) : existing.permissions;
+  const permissions = Array.isArray(body.permissions) ? JSON.stringify(body.permissions.filter(p => API_PERMISSIONS.includes(p))) : existing.permissions;
   const rate_limit = body.rate_limit || existing.rate_limit;
   const expires_at = body.expires_at !== undefined ? body.expires_at : existing.expires_at;
 
@@ -107,9 +114,11 @@ apiKeys.get('/settings', async (c) => {
 
   const db = c.get('db');
   const keys = ['api_enabled', 'api_default_rate_limit', 'api_cors_origins', 'api_max_upload_size'];
+  // Tier 2 hanya membaca kunci miliknya (`<key>:<id>`); global = milik Tier 1
+  const ownerKey = key => user.parent_id != null ? `${key}:${user.id}` : key;
   const settings = {};
   for (const key of keys) {
-    const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
+    const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(ownerKey(key)).first();
     settings[key] = row?.value || null;
   }
   return c.json(settings);
@@ -125,10 +134,12 @@ apiKeys.put('/settings', async (c) => {
   const db = c.get('db');
   const body = await c.req.json();
   const allowed = ['api_enabled', 'api_default_rate_limit', 'api_cors_origins', 'api_max_upload_size'];
+  // Tier 2 menulis ke kunci miliknya — tidak bisa mematikan API global (milik Tier 1)
+  const ownerKey = key => user.parent_id != null ? `${key}:${user.id}` : key;
 
   for (const [key, value] of Object.entries(body)) {
     if (allowed.includes(key)) {
-      await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind(key, String(value)).run();
+      await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind(ownerKey(key), String(value)).run();
     }
   }
 

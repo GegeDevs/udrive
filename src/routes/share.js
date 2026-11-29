@@ -5,7 +5,7 @@ import { hashPassword, verifyPassword } from '../services/password.js';
 import { logSystem } from '../services/logger.js';
 import { cleanupExpiredShares } from '../services/share-cleanup.js';
 import { rescheduleShareCleanupScheduler } from '../services/share-cleanup-scheduler.js';
-import { requireAuth, requirePermission, scoped, scopePredicate } from '../middleware/auth.js';
+import { requireAuth, requirePermission, scoped, scopePredicate, tier2DisabledFeatures } from '../middleware/auth.js';
 import { addClient, removeClient, broadcast } from '../services/share-events.js';
 
 function generateShareId() {
@@ -302,6 +302,14 @@ sharePublic.get('/:shareId/download', async (c) => {
 
 // Admin routes (mounted under /api/share, auth applied by app.js)
 const shareAdmin = new Hono();
+
+// Tier 1 boleh mematikan fitur File Share untuk Tier 2 (manajemen share admin)
+shareAdmin.use('*', async (c, next) => {
+  if ((await tier2DisabledFeatures(c.get('db'), c.get('user'))).includes('file-share')) {
+    return c.json({ error: 'File Share is disabled for Tier 2' }, 403);
+  }
+  await next();
+});
 
 shareAdmin.get('/events', async (c) => {
   const user = c.get('user');

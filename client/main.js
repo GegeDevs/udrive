@@ -21,7 +21,7 @@ import { renderSharePublicPage } from './pages/share-public.js';
 import { renderFileSharePage, destroyFileSharePage } from './pages/file-share.js';
 import { showLogoutModal } from './components/logout-modal.js';
 import { api } from './api.js';
-import { setCurrentUser, hasPermission, hasPageAccess, isTier2 } from './auth-state.js';
+import { setCurrentUser, hasPermission, hasPageAccess, canUseFeature } from './auth-state.js';
 import { loadTimeSettings } from './time-utils.js';
 
 initTheme();
@@ -118,15 +118,15 @@ async function initApp() {
       return renderProgressPage();
     });
     registerRoute('/api-access', () => {
-      if (!hasPermission('admin:manage_api')) { navigate('/'); return; }
+      if (!hasPermission('admin:manage_api') || !canUseFeature('api-access')) { navigate('/'); return; }
       renderApiAccessPage();
     });
     registerRoute('/api-docs', () => {
-      if (!hasPermission('admin:view_api_docs')) { navigate('/'); return; }
+      if (!hasPermission('admin:view_api_docs') || !canUseFeature('api-docs')) { navigate('/'); return; }
       renderApiDocsPage();
     });
     registerRoute('/file-share', () => {
-      if (!hasPageAccess('share') || isTier2()) { navigate('/'); return; }
+      if (!hasPageAccess('share') || !canUseFeature('file-share')) { navigate('/'); return; }
       renderFileSharePage();
       return destroyFileSharePage;
     });
@@ -153,9 +153,9 @@ function initMobileNav() {
     if (path === '/users' && !hasPermission('admin:view_users')) visible = false;
     if (path === '/activity' && !hasPermission('admin:view_activity')) visible = false;
     if (path === '/logs' && !hasPermission('admin:view_logs')) visible = false;
-    if (path === '/api-access' && !hasPermission('admin:manage_api')) visible = false;
-    if (path === '/api-docs' && !hasPermission('admin:view_api_docs')) visible = false;
-    if (path === '/file-share' && (!hasPageAccess('share') || isTier2())) visible = false;
+    if (path === '/api-access' && (!hasPermission('admin:manage_api') || !canUseFeature('api-access'))) visible = false;
+    if (path === '/api-docs' && (!hasPermission('admin:view_api_docs') || !canUseFeature('api-docs'))) visible = false;
+    if (path === '/file-share' && (!hasPageAccess('share') || !canUseFeature('file-share'))) visible = false;
     link.classList.toggle('hidden', !visible);
   });
 
