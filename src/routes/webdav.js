@@ -8,11 +8,7 @@ const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const PROPFIND_CAP = 1000;
 
 import { scoped } from '../middleware/auth.js';
-
-async function getSharedFolderId(db, user) {
-  const row = await db.prepare("SELECT value FROM settings WHERE key = 'shared_folder_id'").first();
-  return row?.value || null;
-}
+import { getSharedFolderId } from '../services/shared-folder.js';
 async function getPrimaryAccountId(db, user) {
   const row = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
   return row?.id || null;

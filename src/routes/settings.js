@@ -24,6 +24,8 @@ settings.get('/', async (c) => {
   for (const row of results) if (!hidden.includes(row.key)) obj[row.key] = row.value;
   const mine = await getSharedFolderId(db, user);
   if (mine) obj.shared_folder_id = mine;
+  // Tier 2 independen: kunci legacy milik Tier 1 tidak boleh ikut terbaca
+  else if (user?.parent_id != null) delete obj.shared_folder_id;
   return c.json(obj);
 });
 

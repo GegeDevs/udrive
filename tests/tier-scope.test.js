@@ -136,8 +136,13 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   //    Folder Tier 1 ditulis langsung ke DB (validasi Drive butuh akun asli).
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('shared_folder_id:1', 'FOLDER_TIER1')")
     .run();
+  // Kunci legacy juga diisi — mereplikasi DB lama tempat Tier 1 menyimpan
+  // folder di 'shared_folder_id' tanpa owner.
+  await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('shared_folder_id', 'FOLDER_TIER1')")
+    .run();
   expect((await req('GET', '/api/settings', { cookie: c1 })).data.shared_folder_id).toBe('FOLDER_TIER1');
-  expect((await req('GET', '/api/settings', { cookie: c2 })).data.shared_folder_id).not.toBe('FOLDER_TIER1');
+  // Tier 2 tidak boleh mewarisi folder legacy Tier 1
+  expect((await req('GET', '/api/settings', { cookie: c2 })).data.shared_folder_id ?? null).toBeNull();
 
   //    Tier 2 boleh mengatur folder sendiri; ditolak hanya karena Drive palsu di tes
   r = await req('PUT', '/api/settings', { cookie: c2, body: { shared_folder_id: 'FOLDER_TIER2' } });
