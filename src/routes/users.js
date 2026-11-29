@@ -8,6 +8,20 @@ const users = new Hono();
 // Fitur wajib Tier 2 (tak bisa dimatikan) vs fitur yang boleh dimatikan Tier 1
 const TIER2_MANDATORY = ['my-drive', 'transfers', 'progress', 'trash', 'accounts', 'settings', 'users', 'activity', 'logs'];
 const TIER2_OPTIONAL = ['api-access', 'api-docs', 'file-share'];
+// Fitur non-wajib → izin yang ikut gugur kalau induk mematikan fiturnya
+const FEATURE_PERMISSIONS = {
+  'file-share': ['share:view', 'share:manage', 'share:settings'],
+  'api-access': ['admin:manage_api'],
+  'api-docs': ['admin:view_api_docs']
+};
+
+// Kapabilitas induk = izin master − izin fitur yang dimatikan Tier 1 (untuk Slave)
+async function parentCapability(db, parentId) {
+  const parent = await db.prepare('SELECT role, parent_id FROM users WHERE id = ?').bind(parentId).first();
+  if (!parent || parent.role !== 'master') return [];
+  const cut = (await tier2DisabledFeatures(db, parent)).flatMap(f => FEATURE_PERMISSIONS[f] || []);
+  return ALL_PERMISSIONS.filter(p => !cut.includes(p));
+}
 
 // Tier 1 = tanpa induk, Tier 2 = master ber-induk, Slave = ber-induk
 function tierOf(u) {
@@ -173,9 +187,8 @@ users.post('/', async (c) => {
   const newId = result.meta.last_row_id;
 
   if (newRole === 'slave' && permissions && Array.isArray(permissions)) {
-    // Kapabilitas Master induk: master = semua izin (lihat GET /); izin slave tak boleh melebihi induknya
-    const parentRow = await db.prepare('SELECT role FROM users WHERE id = ?').bind(parentId).first();
-    const cap = parentRow?.role === 'master' ? ALL_PERMISSIONS : [];
+    // Kapabilitas Master induk — ikut fitur yang dimatikan Tier 1 (mis. File Share → share:* gugur)
+    const cap = await parentCapability(db, parentId);
     for (const perm of permissions) {
       if (cap.includes(perm)) {
         await db.prepare('INSERT OR IGNORE INTO user_permissions (user_id, permission) VALUES (?, ?)').bind(newId, perm).run();
@@ -248,9 +261,11 @@ users.put('/:id/permissions', async (c) => {
   if (!target) return c.json({ error: 'User not found' }, 404);
   if (target.role === 'master') return c.json({ error: 'Cannot modify master permissions' }, 400);
 
+  // Slave tak boleh melebihi kapabilitas induknya — izin fitur yang dimatikan induk ikut dibuang
+  const cap = await parentCapability(db, target.parent_id);
   await db.prepare('DELETE FROM user_permissions WHERE user_id = ?').bind(id).run();
   for (const perm of permissions) {
-    if (ALL_PERMISSIONS.includes(perm)) {
+    if (cap.includes(perm)) {
       await db.prepare('INSERT OR IGNORE INTO user_permissions (user_id, permission) VALUES (?, ?)').bind(id, perm).run();
     }
   }

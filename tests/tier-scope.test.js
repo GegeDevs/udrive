@@ -530,4 +530,36 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect((await req('GET', '/api/api-keys', { cookie: c2 })).status).toBe(200);
   expect(await v1Accounts(raw2)).toEqual(['baru@drive.test', 'owner2@drive.test']);
   expect((await req('GET', '/api/share/list', { cookie: c2 })).status).toBe(200);
+
+  // 21. Slave di bawah Tier 2 tak bisa diberi izin fitur yang dimatikan induknya
+  const permsOf = async (id) => (await db.prepare('SELECT permission FROM user_permissions WHERE user_id = ?').bind(id).all())
+    .results.map(x => x.permission).sort();
+
+  r = await req('PUT', '/api/users/tier2-features', { cookie: c1, body: { disabled: ['file-share'] } });
+  expect(r.status).toBe(200);
+
+  // Tier 1 membuat slave induk Tier 2 dengan izin share → dibuang server
+  r = await mkSlave(c1, 'slave_cap1', { parent_id: idOf('tier2'), permissions: ['drive:view', 'share:view', 'admin:manage_api'] });
+  expect(r.status).toBe(200);
+  const cap1 = (await db.prepare('SELECT id FROM users WHERE username = ?').bind('slave_cap1').first()).id;
+  expect(await permsOf(cap1)).toEqual(['admin:manage_api', 'drive:view']); // share gugur; api-access masih aktif → admin:manage_api tetap
+
+  // Tier 2 membuat slave sendiri → share juga dibuang
+  r = await mkSlave(c2, 'slave_cap2', { permissions: ['share:manage', 'drive:preview'] });
+  expect(r.status).toBe(200);
+  const cap2 = (await db.prepare('SELECT id FROM users WHERE username = ?').bind('slave_cap2').first()).id;
+  expect(await permsOf(cap2)).toEqual(['drive:preview']);
+
+  // PUT izin eksplisit menyertakan share → ikut dibuang (tak ada jalan pintas lewat API)
+  r = await req('PUT', `/api/users/${cap1}/permissions`, { cookie: c1, body: { permissions: ['share:view', 'drive:rename'] } });
+  expect(r.status).toBe(200);
+  expect(await permsOf(cap1)).toEqual(['drive:rename']);
+
+  // Tier 1 menyalakan lagi File Share → slave baru boleh dapat izin share
+  r = await req('PUT', '/api/users/tier2-features', { cookie: c1, body: { disabled: [] } });
+  expect(r.status).toBe(200);
+  r = await mkSlave(c1, 'slave_cap3', { parent_id: idOf('tier2'), permissions: ['share:view'] });
+  expect(r.status).toBe(200);
+  const cap3 = (await db.prepare('SELECT id FROM users WHERE username = ?').bind('slave_cap3').first()).id;
+  expect(await permsOf(cap3)).toEqual(['share:view']);
 });

@@ -87,6 +87,44 @@ const PERMISSION_GROUPS = [
 ];
 
 let cachedUsers = [];
+let tier2Features = { disabled: [] }; // hasil GET /api/users/tier2-features (hanya Tier 1 yang memuat)
+
+// Fitur non-wajib → izin yang ikut gugur untuk Slave bila induk fiturnya dimatikan Tier 1
+const FEATURE_PERMS = {
+  'file-share': ['share:view', 'share:manage', 'share:settings'],
+  'api-access': ['admin:manage_api'],
+  'api-docs': ['admin:view_api_docs']
+};
+
+// Induk Slave: Tier 2 = diri sendiri (restricted_features dari /me); Tier 1 = tanpa pembatasan
+function cutForParent(parentId) {
+  const me = getCurrentUser();
+  if (me?.parent_id != null) return me.restricted_features || [];
+  if (parentId == null || Number(parentId) === Number(me?.id)) return [];
+  return tier2Features.disabled || [];
+}
+
+// Sembunyikan + tak-centang izin gugur; kartu grup disembunyikan bila seluruh izinnya gugur
+function applyFeatureCap(container, prefix, cut) {
+  const blocked = (cut || []).flatMap(f => FEATURE_PERMS[f] || []);
+  container.querySelectorAll(`.${prefix}-perm-cb`).forEach(cb => {
+    if (blocked.includes(cb.value)) {
+      cb.checked = false;
+      cb.closest('label').classList.add('hidden');
+    } else {
+      cb.closest('label').classList.remove('hidden');
+    }
+  });
+  container.querySelectorAll(`.${prefix}-group-header`).forEach(h => {
+    const group = PERMISSION_GROUPS.find(g => g.key === h.dataset.group);
+    const hide = !!group && group.permissions.every(p => blocked.includes(p.key));
+    h.parentElement.classList.toggle('hidden', hide);
+    if (hide) {
+      const gcb = h.querySelector(`.${prefix}-group-cb`);
+      if (gcb) gcb.checked = false;
+    }
+  });
+}
 
 function renderPermissionGroups(prefix, checkedPerms = [], allChecked = true) {
   return PERMISSION_GROUPS.map(group => {
@@ -258,6 +296,12 @@ export function renderUsersPage() {
       .sort((a, b) => (a.parent_id == null ? -1 : 1) - (b.parent_id == null ? -1 : 1));
     sel.innerHTML = masters.map(u => `<option value="${u.id}">${escapeHtml(u.username)}${u.parent_id == null ? ' — Tier 1 (saat ini)' : ' — Tier 2'}</option>`).join('');
   };
+  const applyAddCap = () => {
+    const prow = main.querySelector('#new-user-parent-row');
+    const rowHidden = !prow || prow.classList.contains('hidden');
+    const parentId = rowHidden ? me?.id : Number(main.querySelector('#new-user-parent')?.value);
+    applyFeatureCap(newPermsContainer, 'new', cutForParent(parentId));
+  };
   if (me?.role === 'master' && me?.parent_id == null) {
     main.querySelector('#new-user-role-row').classList.remove('hidden');
     main.querySelector('#new-user-role').addEventListener('change', (e) => {
@@ -266,8 +310,10 @@ export function renderUsersPage() {
       newPermsContainer.classList.toggle('hidden', isMaster);
       const parentRow = main.querySelector('#new-user-parent-row');
       parentRow.classList.toggle('hidden', isMaster);
-      if (!isMaster) fillParentOptions();
+      if (!isMaster) { fillParentOptions(); applyAddCap(); }
     });
+  } else if (me?.role === 'master') {
+    applyAddCap(); // Tier 2: induk = diri sendiri, kapabilitas ikut restricted_features
   }
 
   // Pengaturan fitur Tier 2 — hanya Tier 1
@@ -281,6 +327,7 @@ export function renderUsersPage() {
     (async () => {
       try {
         const f = await api('/api/users/tier2-features');
+        tier2Features = f;
         const disabled = new Set(f.disabled || []);
         const list = main.querySelector('#tier2-features-list');
         list.innerHTML =
@@ -305,7 +352,7 @@ export function renderUsersPage() {
   loadUsers();
 
   main.querySelector('#btn-add-user').addEventListener('click', () => {
-    if (me?.role === 'master' && me?.parent_id == null && document.getElementById('new-user-role').value === 'slave') fillParentOptions();
+    if (me?.role === 'master' && me?.parent_id == null && document.getElementById('new-user-role').value === 'slave') { fillParentOptions(); applyAddCap(); }
     document.getElementById('add-user-modal').classList.remove('hidden');
   });
 
@@ -541,7 +588,12 @@ async function openEditPerms(userId, username, isMaster = false) {
 
   listContainer.innerHTML = renderPermissionGroups('edit', perms, false);
   bindPermissionGroupEvents(listContainer, 'edit');
-  if (isMaster) listContainer.querySelectorAll('input').forEach(cb => { cb.disabled = true; });
+  if (isMaster) {
+    listContainer.querySelectorAll('input').forEach(cb => { cb.disabled = true; });
+  } else {
+    const target = cachedUsers.find(u => String(u.id) === String(userId));
+    applyFeatureCap(listContainer, 'edit', cutForParent(target?.parent_id));
+  }
 
   modal.classList.remove('hidden');
 
