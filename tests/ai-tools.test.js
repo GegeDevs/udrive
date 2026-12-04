@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { TOOLS, TOOL_PERMISSIONS, TOOL_NAMES, runTool, buildContext, needsApproval, DESTRUCTIVE_TOOLS } from '../src/routes/ai.js';
+import { TOOLS, TOOL_PERMISSIONS, TOOL_NAMES, runTool, buildContext, needsApproval, DESTRUCTIVE_TOOLS, READ_TOOLS } from '../src/routes/ai.js';
 
 const FOLDER = 'application/vnd.google-apps.folder';
 
@@ -49,7 +49,7 @@ function makeDrive(overrides = {}) {
                                        { id: 'd1', name: 'Kelas XI', mimeType: FOLDER }];
       return [{ id: 'f2', name: 'Soal Ujian XI.pdf', mimeType: 'application/pdf' }];
     },
-    getFileInfo: async () => ({ id: 'f1', name: 'soal.pdf', parents: ['oldparent'] }),
+    getFileInfo: async () => ({ id: 'f1', name: 'soal.pdf', mimeType: 'application/pdf', parents: ['oldparent'], webViewLink: 'https://drive.google.com/file/d/f1/view' }),
     renameFile: async (env, db, accountId, fileId, name) => ({ id: fileId, name }),
     moveFile: async (...args) => { log.push(['moveFile', ...args.slice(3)]); return { id: args[3] }; },
     deleteFile: async (...args) => { log.push(['deleteFile', args[3]]); return { success: true }; },
@@ -165,11 +165,37 @@ test('buildContext membuang role lain dan konten kosong jadi string', () => {
 });
 
 // ---- konfirmasi aksi ------------------------------------------------------
-test('needsApproval: mode ask selalu konfirmasi, mode auto hanya untuk aksi destruktif', () => {
+test('needsApproval: baca langsung, mode ask konfirmasi ubahan, mode auto konfirmasi hanya yang destruktif', () => {
+  const read = [{ function: { name: 'search_files' } }, { function: { name: 'file_link' } }];
   const safe = [{ function: { name: 'rename_file' } }];
   const destructive = [{ function: { name: 'search_files' } }, { function: { name: 'trash_file' } }];
+  expect(needsApproval(read, 'ask')).toBe(false);
+  expect(needsApproval(read, 'auto')).toBe(false);
   expect(needsApproval(safe, 'ask')).toBe(true);
   expect(needsApproval(safe, 'auto')).toBe(false);
   expect(needsApproval(destructive, 'auto')).toBe(true);
   expect([...DESTRUCTIVE_TOOLS].every(n => TOOL_NAMES.includes(n))).toBe(true);
+  expect([...READ_TOOLS].every(n => TOOL_NAMES.includes(n))).toBe(true);
+});
+
+// ---- file_link ------------------------------------------------------------
+test('file_link mengembalikan link Drive dan butuh drive:view', async () => {
+  const drive = makeDrive();
+  const db = makeDb({ fileOwner: 'acc1' });
+  const ok = await runTool('file_link', { file_id: 'f1' }, { env: {}, db, user: viewer, drive });
+  expect(ok.link).toBe('https://drive.google.com/file/d/f1/view');
+  expect(ok.type).toBe('file');
+
+  const denied = await runTool('file_link', { file_id: 'f1' }, { env: {}, db, user: { ...viewer, permissions: [] }, drive });
+  expect(denied.error).toMatch(/Permission denied/);
+
+  const missing = await runTool('file_link', {}, { env: {}, db, user: viewer, drive });
+  expect(missing.error).toBe('file_id wajib diisi');
+});
+
+test('file_link menandai folder dan null kalau Drive tidak memberi link', async () => {
+  const drive = makeDrive({ getFileInfo: async () => ({ id: 'd1', name: 'Kelas XI', mimeType: FOLDER }) });
+  const db = makeDb({ fileOwner: 'acc1' });
+  const res = await runTool('file_link', { file_id: 'd1' }, { env: {}, db, user: viewer, drive });
+  expect(res).toEqual({ id: 'd1', name: 'Kelas XI', type: 'folder', link: null });
 });

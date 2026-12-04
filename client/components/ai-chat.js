@@ -23,6 +23,20 @@ const state = {
   loaded: false // riwayat server sudah dimuat?
 };
 
+// Link dari tool (mis. file_link) harus bisa diklik di dalam pesan.
+function fillText(el, text) {
+  for (const part of String(text).split(/(https?:\/\/[^\s"'<>()]+)/)) {
+    if (!/^https?:\/\//.test(part)) { el.append(part); continue; }
+    const a = document.createElement('a');
+    a.href = part;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.className = 'underline break-all';
+    a.textContent = part;
+    el.append(a);
+  }
+}
+
 function bubble(role, text) {
   const row = document.createElement('div');
   row.className = role === 'user' ? 'flex justify-end' : 'flex justify-start';
@@ -30,7 +44,7 @@ function bubble(role, text) {
   div.className = role === 'user'
     ? 'max-w-[85%] rounded-2xl rounded-br-sm px-3 py-2 text-sm bg-blue-600 text-white whitespace-pre-wrap break-words'
     : 'max-w-[85%] rounded-2xl rounded-bl-sm px-3 py-2 text-sm bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-100 whitespace-pre-wrap break-words';
-  div.textContent = text;
+  fillText(div, text);
   row.appendChild(div);
   logEl.appendChild(row);
   logEl.scrollTop = logEl.scrollHeight;
@@ -64,7 +78,7 @@ async function loadHistoryMessages() {
 function note(text) {
   const div = document.createElement('div');
   div.className = 'text-[11px] text-gray-500 dark:text-gray-400 px-1';
-  div.textContent = text;
+  fillText(div, text);
   logEl.appendChild(div);
   logEl.scrollTop = logEl.scrollHeight;
 }
@@ -76,7 +90,8 @@ const TOOL_LABEL = {
   create_folder: 'Buat folder',
   rename_file: 'Ganti nama',
   move_file: 'Pindahkan',
-  trash_file: 'Hapus ke Trash'
+  trash_file: 'Hapus ke Trash',
+  file_link: 'Ambil link'
 };
 
 function describeAction(action) {

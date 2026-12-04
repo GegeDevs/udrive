@@ -17,6 +17,8 @@ const TOOL_RESULT_LIMIT = 4000;
 const MODEL_TIMEOUT_MS = 60000;
 const HISTORY_KEEP = 200; // baris per user, sisanya dipangkas
 const USER_MSG_PER_HOUR = 30;
+// Tool yang hanya membaca tidak pernah minta konfirmasi.
+export const READ_TOOLS = new Set(['list_files', 'search_files', 'storage_info', 'file_link']);
 // Aksi yang tidak bisa dibatalkan dari UI tetap konfirmasi walau mode Auto.
 export const DESTRUCTIVE_TOOLS = new Set(['trash_file']);
 
@@ -30,7 +32,8 @@ export const TOOL_PERMISSIONS = {
   create_folder: 'drive:create_folder',
   rename_file: 'drive:rename',
   move_file: 'drive:move',
-  trash_file: 'drive:delete'
+  trash_file: 'drive:delete',
+  file_link: 'drive:view'
 };
 
 export const TOOL_NAMES = Object.keys(TOOL_PERMISSIONS);
@@ -67,6 +70,18 @@ export const TOOLS = [
       name: 'storage_info',
       description: 'Total storage used/limit across all Drive accounts.',
       parameters: { type: 'object', properties: {} }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'file_link',
+      description: 'Get a clickable Google Drive link to open a file or folder. Use it whenever the user asks to open, view or link a file.',
+      parameters: {
+        type: 'object',
+        properties: { file_id: { type: 'string', description: 'File or folder ID.' } },
+        required: ['file_id']
+      }
     }
   },
   {
@@ -128,7 +143,8 @@ const SYSTEM_PROMPT = [
   'Gunakan tool yang tersedia untuk melihat isi drive sebelum menjawab pertanyaan tentang file; jangan mengarang nama atau ID file.',
   'Selalu sebutkan nama file dan folder (bukan ID) di jawabanmu, dan jelaskan aksi yang sudah/akan dilakukan.',
   'Penghapusan selalu ke Trash supaya masih bisa dipulihkan.',
-  'Kalau permintaan user ambigu (nama file lebih dari satu kandidat), tanya dulu mana yang dimaksud.'
+  'Kalau permintaan user ambigu (nama file lebih dari satu kandidat), tanya dulu mana yang dimaksud.',
+  'Kamu tidak bisa membaca isi file (gambar/dokumen). Kalau user minta membuka, melihat isi, atau minta link sebuah file, panggil tool file_link lalu tampilkan link-nya apa adanya supaya bisa diklik.'
 ].join(' ');
 
 function settingKey(key, user) {
@@ -252,6 +268,19 @@ export async function runTool(name, args = {}, ctx) {
       return { accounts: results.length, storage_limit: sum('storage_limit'), storage_used: sum('storage_used'), files: sum('file_count') };
     }
 
+    case 'file_link': {
+      if (!args.file_id) return { error: 'file_id wajib diisi' };
+      const accountId = await accountForFile(db, user, args.file_id);
+      if (!accountId) return { error: 'No account owns this file' };
+      const info = await driveImpl.getFileInfo(ctx.env, db, accountId, args.file_id);
+      return {
+        id: args.file_id,
+        name: info?.name || null,
+        type: info?.mimeType === FOLDER_MIME ? 'folder' : 'file',
+        link: info?.webViewLink || null
+      };
+    }
+
     case 'create_folder': {
       const name = String(args.name || '').trim();
       if (!name) return { error: 'name wajib diisi' };
@@ -331,10 +360,13 @@ async function appendMessage(db, userId, role, content) {
     .bind(userId, userId, HISTORY_KEEP).run();
 }
 
-// Mode Auto menjalankan aksi langsung, kecuali yang destruktif.
+// Baca saja: langsung. Mode Setujui: semua perubahan dikonfirmasi.
+// Mode Auto: perubahan jalan sendiri, kecuali yang destruktif.
 export function needsApproval(toolCalls, mode) {
+  const writes = toolCalls.filter(tc => !READ_TOOLS.has(tc.function?.name));
+  if (!writes.length) return false;
   if (mode !== 'auto') return true;
-  return toolCalls.some(tc => DESTRUCTIVE_TOOLS.has(tc.function?.name));
+  return writes.some(tc => DESTRUCTIVE_TOOLS.has(tc.function?.name));
 }
 
 function actionSummary(items) {
