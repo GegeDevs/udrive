@@ -534,12 +534,12 @@ function renderFileList(main, folderId) {
 function renderListView(container) {
   container.innerHTML = `
     <div class="overflow-x-auto">
-      <table class="w-full border-collapse">
+      <table class="w-full table-fixed border-collapse">
         <thead>
           <tr class="text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider border-b border-gray-200 dark:border-gray-700">
             <th class="pb-3 pt-2 sticky top-0 bg-white dark:bg-gray-900 z-[5] pl-4">Name</th>
-            <th class="pb-3 pt-2 hidden md:table-cell sticky top-0 bg-white dark:bg-gray-900 z-[5]">Modified</th>
-            <th class="pb-3 pt-2 hidden sm:table-cell sticky top-0 bg-white dark:bg-gray-900 z-[5]">Size</th>
+            <th class="pb-3 pt-2 w-32 hidden md:table-cell sticky top-0 bg-white dark:bg-gray-900 z-[5]">Modified</th>
+            <th class="pb-3 pt-2 w-20 hidden sm:table-cell sticky top-0 bg-white dark:bg-gray-900 z-[5]">Size</th>
             <th class="pb-3 pt-2 pr-4 w-10 sticky top-0 bg-white dark:bg-gray-900 z-[5]"></th>
           </tr>
         </thead>
@@ -552,10 +552,10 @@ function renderListView(container) {
               data-id="${file.id}" data-name="${escapeAttr(file.name)}" data-mime="${file.mimeType}" data-target-id="${targetId}" data-target-mime="${targetMime}">
             <td class="py-2 pl-4">
               <div class="flex items-center gap-3">
-                <span class="material-icons-outlined text-2xl ${getFileIconColor(file.mimeType)}">${getFileIcon(file.mimeType)}</span>
+                <span class="material-icons-outlined text-2xl shrink-0 ${getFileIconColor(file.mimeType)}">${getFileIcon(file.mimeType)}</span>
                 <div class="min-w-0">
-                  <p class="text-sm font-medium truncate max-w-md">${escapeHtml(file.name)}</p>
-                  ${file.path ? `<p class="text-[11px] text-gray-400 dark:text-gray-500 truncate max-w-md">${escapeHtml(file.path)}</p>` : ''}
+                  <p class="text-sm font-medium truncate">${escapeHtml(file.name)}</p>
+                  ${file.path ? `<p class="text-[11px] text-gray-400 dark:text-gray-500 truncate">${escapeHtml(file.path)}</p>` : ''}
                 </div>
               </div>
             </td>
