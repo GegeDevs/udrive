@@ -1398,8 +1398,14 @@ export function renderFilesPage() {
     e.preventDefault();
     showEmptyAreaContextMenu(e.clientX, e.clientY, folderId);
   });
+  // In list view the sticky table header sits inside the drop zone; dragging there is not a file target.
+  const overTableHead = (e) => !!e.target.closest('thead');
   dropZone.addEventListener('dragover', (e) => {
     e.preventDefault();
+    if (overTableHead(e)) {
+      dropZone.classList.remove('ring-2', 'ring-blue-400', 'ring-inset');
+      return;
+    }
     dropZone.classList.add('ring-2', 'ring-blue-400', 'ring-inset');
   });
   dropZone.addEventListener('dragleave', () => {
@@ -1408,6 +1414,7 @@ export function renderFilesPage() {
   dropZone.addEventListener('drop', async (e) => {
     e.preventDefault();
     dropZone.classList.remove('ring-2', 'ring-blue-400', 'ring-inset');
+    if (overTableHead(e)) return;
 
     // Read synchronously: Chrome clears dataTransfer after the first await.
     const items = [...e.dataTransfer.items].filter(i => i.kind === 'file');
