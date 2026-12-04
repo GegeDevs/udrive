@@ -421,6 +421,25 @@ function formatFileSize(bytes) {
   return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+let sortKey = localStorage.getItem('udrive-sort-key') || 'name';
+let sortDir = localStorage.getItem('udrive-sort-dir') || 'asc';
+
+// Drive-style ordering: folders first, then the chosen column.
+function sortFiles(files) {
+  const cmp = {
+    name: (a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'id', { numeric: true, sensitivity: 'base' }),
+    modified: (a, b) => new Date(a.modifiedTime || 0) - new Date(b.modifiedTime || 0),
+    size: (a, b) => (Number(a.size) || 0) - (Number(b.size) || 0)
+  }[sortKey] || (() => 0);
+  const dir = sortDir === 'desc' ? -1 : 1;
+  return [...files].sort((a, b) => {
+    const af = a.mimeType === 'application/vnd.google-apps.folder' ? 0 : 1;
+    const bf = b.mimeType === 'application/vnd.google-apps.folder' ? 0 : 1;
+    if (af !== bf) return af - bf;
+    return cmp(a, b) * dir;
+  });
+}
+
 function clearSelection() {
   selectedFiles.clear();
   updateSelectionUI();
@@ -452,7 +471,15 @@ function updateSelectionUI() {
     } else {
       row.classList.remove('selected');
     }
+    const check = row.querySelector('.row-check');
+    if (check) check.checked = selectedFiles.has(id);
   });
+
+  const allCheck = document.getElementById('select-all-check');
+  if (allCheck) {
+    allCheck.checked = selectedFiles.size > 0 && selectedFiles.size === currentFiles.length;
+    allCheck.indeterminate = selectedFiles.size > 0 && selectedFiles.size < currentFiles.length;
+  }
 
   const bulkBar = document.getElementById('bulk-actions');
   if (bulkBar) {
@@ -513,6 +540,11 @@ async function loadFiles(folderId) {
 function renderFileList(main, folderId) {
   const container = main.querySelector('.file-list-container');
 
+  currentFiles = sortFiles(currentFiles);
+
+  const countEl = document.getElementById('file-count');
+  if (countEl) countEl.textContent = `${currentFiles.length} ${currentFiles.length === 1 ? 'item' : 'items'}`;
+
   if (currentFiles.length === 0) {
     container.innerHTML = `
       <div class="flex flex-col items-center justify-center h-full text-gray-500 dark:text-gray-400">
@@ -532,14 +564,22 @@ function renderFileList(main, folderId) {
 }
 
 function renderListView(container) {
+  const sortIcon = (key) => sortKey === key
+    ? `<span class="material-icons-outlined text-[14px] align-middle">${sortDir === 'asc' ? 'arrow_upward' : 'arrow_downward'}</span>`
+    : '';
+  const sortableTh = (key, extra, label) => `<th class="pb-3 pt-2 ${extra} cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200 sticky top-0 bg-white dark:bg-gray-900 z-[5]" data-sort="${key}">${label} ${sortIcon(key)}</th>`;
+
   container.innerHTML = `
     <div class="overflow-x-auto">
       <table class="w-full table-fixed border-collapse">
         <thead>
           <tr class="text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider border-b border-gray-200 dark:border-gray-700">
-            <th class="pb-3 pt-2 sticky top-0 bg-white dark:bg-gray-900 z-[5] pl-4">Name</th>
-            <th class="pb-3 pt-2 w-32 hidden md:table-cell sticky top-0 bg-white dark:bg-gray-900 z-[5]">Modified</th>
-            <th class="pb-3 pt-2 w-20 hidden sm:table-cell sticky top-0 bg-white dark:bg-gray-900 z-[5]">Size</th>
+            <th class="pb-3 pt-2 w-10 pl-4 sticky top-0 bg-white dark:bg-gray-900 z-[5]">
+              <input id="select-all-check" type="checkbox" class="h-4 w-4 align-middle accent-blue-600 cursor-pointer" title="Select all">
+            </th>
+            ${sortableTh('name', '', 'Name')}
+            ${sortableTh('modified', 'w-32 hidden md:table-cell', 'Modified')}
+            ${sortableTh('size', 'w-20 hidden sm:table-cell', 'Size')}
             <th class="pb-3 pt-2 pr-4 w-10 sticky top-0 bg-white dark:bg-gray-900 z-[5]"></th>
           </tr>
         </thead>
@@ -548,9 +588,12 @@ function renderListView(container) {
           const targetId = file.shortcutDetails?.targetId || '';
           const targetMime = file.shortcutDetails?.targetMimeType || '';
           return `
-          <tr class="file-item border-b border-gray-100 dark:border-gray-800 cursor-pointer select-none"
+          <tr class="file-item group border-b border-gray-100 dark:border-gray-800 cursor-pointer select-none"
               data-id="${file.id}" data-name="${escapeAttr(file.name)}" data-mime="${file.mimeType}" data-target-id="${targetId}" data-target-mime="${targetMime}">
             <td class="py-2 pl-4">
+              <input type="checkbox" class="row-check h-4 w-4 align-middle accent-blue-600 cursor-pointer">
+            </td>
+            <td class="py-2">
               <div class="flex items-center gap-3">
                 <span class="material-icons-outlined text-2xl shrink-0 ${getFileIconColor(file.mimeType)}">${getFileIcon(file.mimeType)}</span>
                 <div class="min-w-0">
@@ -562,7 +605,7 @@ function renderListView(container) {
             <td class="py-2 text-sm text-gray-500 dark:text-gray-400 hidden md:table-cell">${formatDateTime(file.modifiedTime)}</td>
             <td class="py-2 text-sm text-gray-500 dark:text-gray-400 hidden sm:table-cell">${file.mimeType === 'application/vnd.google-apps.folder' ? '—' : formatFileSize(file.size)}</td>
             <td class="py-2 pr-4">
-              <button class="file-more-btn btn-icon hover:bg-gray-200 dark:hover:bg-gray-700">
+              <button class="file-more-btn btn-icon hover:bg-gray-200 dark:hover:bg-gray-700 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100">
                 <span class="material-icons-outlined text-lg">more_vert</span>
               </button>
             </td>
@@ -575,6 +618,7 @@ function renderListView(container) {
 
   bindFileEvents(container);
 }
+
 
 function renderGridView(container) {
   container.innerHTML = `
@@ -595,6 +639,7 @@ function renderGridView(container) {
              title="${escapeAttr(file.name)}">
           <div class="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-gray-50 dark:bg-gray-800/60">
             ${thumbnail}
+            <input type="checkbox" class="row-check absolute top-2 left-2 h-4 w-4 accent-blue-600 cursor-pointer bg-white dark:bg-gray-900 rounded shadow-sm opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:checked:opacity-100">
             <button class="file-more-btn btn-icon absolute top-1.5 right-1.5 hover:bg-gray-100 dark:hover:bg-gray-800 shadow-sm opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100">
               <span class="material-icons-outlined text-base leading-none">more_vert</span>
             </button>
@@ -805,6 +850,35 @@ function bindFileEvents(container) {
       e.stopPropagation();
       const rect = e.currentTarget.getBoundingClientRect();
       showFileContextMenu(rect.left, rect.bottom, row.dataset);
+    });
+
+    row.querySelector('.row-check')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleSelection(row.dataset.id);
+      selectionMode = selectedFiles.size > 0;
+      lastClickedIndex = index;
+    });
+  });
+
+  container.querySelector('#select-all-check')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    selectAll();
+    selectionMode = selectedFiles.size > 0;
+  });
+
+  container.querySelectorAll('th[data-sort]').forEach(th => {
+    th.addEventListener('click', () => {
+      const key = th.dataset.sort;
+      if (sortKey === key) {
+        sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        sortKey = key;
+        sortDir = key === 'modified' ? 'desc' : 'asc';
+      }
+      localStorage.setItem('udrive-sort-key', sortKey);
+      localStorage.setItem('udrive-sort-dir', sortDir);
+      const main = container.closest('main');
+      renderFileList(main, getQueryParams().get('folderId') || 'root');
     });
   });
 }
@@ -1212,41 +1286,50 @@ export function renderFilesPage() {
   main.innerHTML = `
     <div class="flex h-full">
       <div class="flex-1 min-w-0 flex flex-col min-h-0">
-        <div class="sticky top-0 z-10 bg-white dark:bg-gray-900 p-3 md:p-6 pb-0 md:pb-0">
-          <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 mb-4">
-            <div class="min-w-0 overflow-hidden">
+        <div class="sticky top-0 z-10 bg-white dark:bg-gray-900 px-3 md:px-6 pt-3 md:pt-4 pb-2">
+          <div class="flex items-center gap-2 md:gap-4">
+            <div class="min-w-0 flex-1 overflow-hidden">
               ${renderBreadcrumb(folderStack)}
             </div>
-            <div class="flex flex-wrap items-center gap-1.5 md:gap-2 ml-auto">
-              <div class="relative">
-                <span class="material-icons-outlined absolute left-2 top-1/2 -translate-y-1/2 text-base text-gray-400 pointer-events-none">search</span>
-                <input id="file-search" type="search" placeholder="Search name"
-                  class="w-32 sm:w-48 pl-8 pr-2 py-1.5 text-sm rounded-full border border-gray-300 dark:border-gray-600 bg-transparent focus:outline-none focus:border-blue-500">
-              </div>
-              <div class="flex items-center border border-gray-300 dark:border-gray-600 rounded-full overflow-hidden">
-                <button id="btn-view-list" class="btn-chip ${viewMode === 'list' ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-500 text-blue-600 dark:text-blue-400' : 'hover:bg-gray-50 dark:hover:bg-gray-800'}" title="List view">
-                  <span class="material-icons-outlined text-base md:text-lg">view_list</span>
-                </button>
-                <button id="btn-view-grid" class="btn-chip ${viewMode === 'grid' ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-500 text-blue-600 dark:text-blue-400' : 'hover:bg-gray-50 dark:hover:bg-gray-800'}" title="Grid view">
-                  <span class="material-icons-outlined text-base md:text-lg">grid_view</span>
-                </button>
+            <div class="relative shrink-0">
+              <span class="material-icons-outlined absolute left-3 top-1/2 -translate-y-1/2 text-lg text-gray-400 pointer-events-none">search</span>
+              <input id="file-search" type="search" placeholder="Search in My Drive"
+                class="w-40 sm:w-56 lg:w-72 pl-10 pr-4 py-2 text-sm rounded-full bg-gray-100 dark:bg-gray-800 border border-transparent focus:outline-none focus:bg-white dark:focus:bg-gray-900 focus:border-blue-500">
             </div>
+            <div class="flex items-center border border-gray-300 dark:border-gray-600 rounded-full overflow-hidden shrink-0">
+              <button id="btn-view-list" class="btn-chip ${viewMode === 'list' ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-500 text-blue-600 dark:text-blue-400' : 'hover:bg-gray-50 dark:hover:bg-gray-800'}" title="List view">
+                <span class="material-icons-outlined text-base md:text-lg">view_list</span>
+              </button>
+              <button id="btn-view-grid" class="btn-chip ${viewMode === 'grid' ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-500 text-blue-600 dark:text-blue-400' : 'hover:bg-gray-50 dark:hover:bg-gray-800'}" title="Grid view">
+                <span class="material-icons-outlined text-base md:text-lg">grid_view</span>
+              </button>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 md:gap-2 mt-3">
+            ${(hasPermission('drive:create_folder') || hasPermission('drive:upload')) ? `<div class="relative">
+              <button id="btn-new" class="btn-primary">
+                <span class="material-icons-outlined text-base md:text-lg">add</span>
+                <span class="hidden sm:inline">New</span>
+                <span class="material-icons-outlined text-base leading-none hidden sm:inline">expand_more</span>
+              </button>
+              <div id="new-menu" class="hidden absolute left-0 top-full mt-1 z-30 min-w-48 py-1 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg">
+                ${hasPermission('drive:create_folder') ? `<button id="btn-new-folder" class="context-menu-item w-full text-left">
+                  <span class="material-icons-outlined text-lg text-gray-500">create_new_folder</span>New folder
+                </button>` : ''}
+                ${hasPermission('drive:upload') ? `<button id="btn-upload" class="context-menu-item w-full text-left">
+                  <span class="material-icons-outlined text-lg text-gray-500">upload</span>File upload
+                </button>` : ''}
+              </div>
+            </div>` : ''}
+            ${hasPermission('drive:upload') ? `<input type="file" id="file-input" class="hidden" multiple>` : ''}
             ${clipboard.files.length > 0 ? `<button id="btn-paste" class="btn-secondary">
               <span class="material-icons-outlined text-base md:text-lg">content_paste</span>
               <span class="hidden sm:inline">Paste</span>
             </button>` : '<span id="btn-paste" class="hidden"></span>'}
-            ${hasPermission('drive:create_folder') ? `<button id="btn-new-folder" class="btn-secondary">
-              <span class="material-icons-outlined text-base md:text-lg">create_new_folder</span>
-              <span class="hidden sm:inline">New Folder</span>
-            </button>` : ''}
-            ${hasPermission('drive:upload') ? `<button id="btn-upload" class="btn-primary">
-              <span class="material-icons-outlined text-base md:text-lg">upload</span>
-              <span class="hidden sm:inline">Upload</span>
-            </button>
-            <input type="file" id="file-input" class="hidden" multiple>` : ''}
+            <span id="file-count" class="ml-auto text-xs text-gray-500 dark:text-gray-400"></span>
           </div>
         </div>
-        </div>
+
 
         <div id="bulk-actions" class="hidden fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 px-3 py-1.5 bg-blue-50 dark:bg-blue-900/90 border border-blue-200 dark:border-blue-800 rounded-full shadow-lg backdrop-blur">
           <span class="selected-count text-xs font-medium text-blue-700 dark:text-blue-300 mr-2">0 selected</span>
@@ -1330,6 +1413,17 @@ export function renderFilesPage() {
   main.querySelector('#btn-upload')?.addEventListener('click', () => {
     main.querySelector('#file-input').click();
   });
+
+  const newMenu = main.querySelector('#new-menu');
+  const menuAbort = new AbortController();
+  if (newMenu) {
+    main.querySelector('#btn-new')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      newMenu.classList.toggle('hidden');
+    });
+    newMenu.addEventListener('click', () => newMenu.classList.add('hidden'));
+    document.addEventListener('click', () => newMenu.classList.add('hidden'), { signal: menuAbort.signal });
+  }
 
   main.querySelector('#file-input')?.addEventListener('change', async (e) => {
     const files = e.target.files;
@@ -1437,6 +1531,7 @@ export function renderFilesPage() {
 
   return () => {
     document.removeEventListener('keydown', keyHandler);
+    menuAbort.abort();
   };
 }
 
