@@ -150,7 +150,8 @@ const SYSTEM_PROMPT = [
   'Selalu sebutkan nama file dan folder (bukan ID) di jawabanmu, dan jelaskan aksi yang sudah/akan dilakukan.',
   'Penghapusan selalu ke Trash supaya masih bisa dipulihkan.',
   'Kalau permintaan user ambigu (nama file lebih dari satu kandidat), tanya dulu mana yang dimaksud.',
-  'Kamu tidak bisa membaca isi file (gambar/dokumen). Kalau user minta membuka, melihat isi, atau minta link sebuah file, panggil tool file_link lalu tampilkan link-nya apa adanya supaya bisa diklik.'
+  'Kamu tidak bisa membaca isi file (gambar/dokumen). Tiap kali kamu menampilkan hasil pencarian atau isi folder, sertakan link UDrive item itu (field udrive_link) pada baris berikutnya, tanpa perlu diminta; tulis apa adanya sebagai [nama](#/?folderId=...). Pakai link UDrive, bukan link drive.google.com.',
+  'Kalau user minta membuka, melihat isi, atau minta link sebuah file, panggil tool file_link. Link UDrive (field link) ditaruh di baris sendiri sebagai [nama](#/?folderId=...); pakai drive_link hanya kalau user minta file aslinya di Google Drive.'
 ].join(' ');
 
 function settingKey(key, user) {
@@ -186,13 +187,18 @@ async function accountForFile(db, user, fileId) {
   return owner?.account_id || await primaryAccountId(db, user);
 }
 
-function compact(children) {
+// Link dalam app UDrive: folder bisa dibuka lewat hash route file manager.
+// Folder -> folder itu sendiri; file -> folder yang memuatnya (preview file belum punya deep link).
+const appLink = (folderId) => (folderId ? `#/?folderId=${folderId}` : '#/');
+
+function compact(children, folderId) {
   return children.map(f => ({
     id: f.id,
     name: f.name,
     type: f.mimeType === FOLDER_MIME ? 'folder' : 'file',
     size: f.size ? Number(f.size) : null,
-    modified: f.modifiedTime || null
+    modified: f.modifiedTime || null,
+    udrive_link: appLink(f.mimeType === FOLDER_MIME ? f.id : folderId)
   }));
 }
 
@@ -223,7 +229,8 @@ async function searchByName(driveImpl, ctx, rootId, rootAccountId, needle, maxFo
             name: child.name,
             type: child.mimeType === FOLDER_MIME ? 'folder' : 'file',
             parent_id: folder.id,
-            path: folder.path || '/'
+            path: folder.path || '/',
+            udrive_link: appLink(child.mimeType === FOLDER_MIME ? child.id : folder.id)
           });
         }
         if (child.mimeType === FOLDER_MIME) {
@@ -255,7 +262,7 @@ export async function runTool(name, args = {}, ctx) {
       const accountId = args.folder_id ? await accountForFile(db, user, args.folder_id) : await primaryAccountId(db, user);
       if (!accountId) return { error: 'No primary account set' };
       const children = await driveImpl.listFiles(ctx.env, db, accountId, rootId);
-      return { folder_id: rootId, items: compact(children) };
+      return { folder_id: rootId, items: compact(children, rootId) };
     }
 
     case 'search_files': {
@@ -279,11 +286,13 @@ export async function runTool(name, args = {}, ctx) {
       const accountId = await accountForFile(db, user, args.file_id);
       if (!accountId) return { error: 'No account owns this file' };
       const info = await driveImpl.getFileInfo(ctx.env, db, accountId, args.file_id);
+      const isFolder = info?.mimeType === FOLDER_MIME;
       return {
         id: args.file_id,
         name: info?.name || null,
-        type: info?.mimeType === FOLDER_MIME ? 'folder' : 'file',
-        link: info?.webViewLink || null
+        type: isFolder ? 'folder' : 'file',
+        link: appLink(isFolder ? args.file_id : info?.parents?.[0]),
+        drive_link: info?.webViewLink || null
       };
     }
 

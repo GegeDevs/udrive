@@ -350,6 +350,8 @@ function ensurePanel() {
       setMode('auto');
       return resolvePending(always.dataset.aiAlways, true);
     }
+    // Link UDrive di balasan: tutup drawer supaya folder tujuannya langsung kelihatan.
+    if (event.target.closest('a[href^="#/"]')) closePanel();
   });
   // Panel tetap di area terlihat saat keyboard HP terbuka.
   const fitViewport = () => {

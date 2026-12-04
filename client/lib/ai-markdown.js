@@ -6,7 +6,14 @@ export function renderAiMarkdown(text) {
   const inline = (value) => escapeHtml(value)
     .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10 text-[13px]">$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(https?:\/\/[^\s<&"]+)/g, '<a href="$1" target="_blank" rel="noopener" class="underline break-all">$1</a>');
+    // Satu pass: markdown link, URL http, dan link hash dalam app. Satu pass
+    // supaya URL di dalam href yang baru dibuat tidak dilink-kan dua kali.
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<"&]+)|(#\/\?[^\s<"&]+)/g,
+      (match, label, mdUrl, bareUrl, hashUrl) => {
+        const href = mdUrl || bareUrl || hashUrl;
+        const external = /^https?:/.test(href) ? ' target="_blank" rel="noopener"' : '';
+        return `<a href="${href}"${external} class="underline break-all">${label || href}</a>`;
+      });
 
   const lines = String(text || '').split(/\r?\n/);
   let html = '';

@@ -46,7 +46,7 @@ Production: access via `localhost:3000`.
 - `src/routes/share.js` — Public file share routes and admin share management
 - `src/routes/api-keys.js` — API key management (CRUD, settings)
 - `src/routes/api-v1.js` — Public API endpoints (auth via API key, rate limited)
-- `src/routes/ai.js` — AI chat: OpenAI-compatible tool-calling loop over the Drive services (`/api/ai/chat`, `/execute`, `/config`, `/history` + `/history/sessions/:id/messages`), tools gated by the caller's drive permissions. Riwayat = sesi append-only (`ai_chat_sessions` + `ai_messages.session_id/client_id`); percakapan dimiliki client, server hanya menyimpan salinan
+- `src/routes/ai.js` — AI chat: OpenAI-compatible tool-calling loop over the Drive services (`/api/ai/chat`, `/execute`, `/config`, `/history` + `/history/sessions/:id/messages`), tools gated by the caller's drive permissions; hasil pencarian/daftar disertai link UDrive (`#/?folderId=<id>`) yang dibuka di tab sama. Riwayat = sesi append-only (`ai_chat_sessions` + `ai_messages.session_id/client_id`); percakapan dimiliki client, server hanya menyimpan salinan
 
 **Frontend** (`client/`): Vanilla JS SPA built with Vite + TailwindCSS v4.
 

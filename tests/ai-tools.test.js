@@ -89,7 +89,7 @@ test('list_files tetap boleh untuk drive:view', async () => {
   const db = makeDb({ settings: { 'shared_folder_id:1': 'root' } });
   const res = await runTool('list_files', {}, { db, user: viewer, drive: makeDrive() });
   expect(res.folder_id).toBe('root');
-  expect(res.items[0]).toEqual({ id: 'f1', name: 'soal.pdf', type: 'file', size: 2048, modified: null });
+  expect(res.items[0]).toEqual({ id: 'f1', name: 'soal.pdf', type: 'file', size: 2048, modified: null, udrive_link: '#/?folderId=root' });
   expect(res.items[1].type).toBe('folder');
 });
 
@@ -132,6 +132,9 @@ test('search_files menelusuri sampai satu level ke dalam folder', async () => {
   const res = await runTool('search_files', { query: 'soal' }, { db, user: master, drive: makeDrive() });
   expect(res.matches.map(m => m.id)).toEqual(['f1', 'f2']);
   expect(res.matches[1].path).toContain('Kelas XI');
+  // File -> folder yang memuatnya; subfolder -> id subfolder itu sendiri.
+  expect(res.matches[0].udrive_link).toBe('#/?folderId=root');
+  expect(res.matches[1].udrive_link).toBe('#/?folderId=d1');
 });
 
 test('storage_info menjumlahkan kuota semua akun', async () => {
@@ -200,11 +203,12 @@ test('needsApproval: baca langsung, mode ask konfirmasi ubahan, mode auto konfir
 });
 
 // ---- file_link ------------------------------------------------------------
-test('file_link mengembalikan link Drive dan butuh drive:view', async () => {
+test('file_link mengembalikan link UDrive (dan link Drive sebagai cadangan)', async () => {
   const drive = makeDrive();
   const db = makeDb({ fileOwner: 'acc1' });
   const ok = await runTool('file_link', { file_id: 'f1' }, { env: {}, db, user: viewer, drive });
-  expect(ok.link).toBe('https://drive.google.com/file/d/f1/view');
+  expect(ok.link).toBe('#/?folderId=oldparent');
+  expect(ok.drive_link).toBe('https://drive.google.com/file/d/f1/view');
   expect(ok.type).toBe('file');
 
   const denied = await runTool('file_link', { file_id: 'f1' }, { env: {}, db, user: { ...viewer, permissions: [] }, drive });
@@ -214,9 +218,9 @@ test('file_link mengembalikan link Drive dan butuh drive:view', async () => {
   expect(missing.error).toBe('file_id wajib diisi');
 });
 
-test('file_link menandai folder dan null kalau Drive tidak memberi link', async () => {
+test('file_link menandai folder; drive_link null kalau Drive tidak memberi link', async () => {
   const drive = makeDrive({ getFileInfo: async () => ({ id: 'd1', name: 'Kelas XI', mimeType: FOLDER }) });
   const db = makeDb({ fileOwner: 'acc1' });
   const res = await runTool('file_link', { file_id: 'd1' }, { env: {}, db, user: viewer, drive });
-  expect(res).toEqual({ id: 'd1', name: 'Kelas XI', type: 'folder', link: null });
+  expect(res).toEqual({ id: 'd1', name: 'Kelas XI', type: 'folder', link: '#/?folderId=d1', drive_link: null });
 });
