@@ -423,35 +423,37 @@ async function loadUsers() {
               <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">
                 ${user.permissions.length} permission${user.permissions.length !== 1 ? 's' : ''} granted
               </div>
-              <div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mb-3">
+              <div class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mb-3">
                 <span class="material-icons-outlined text-sm">schedule</span>
                 Session: ${user.session_timeout_hours}h
                 <button class="btn-edit-timeout btn-icon hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" data-id="${user.id}" data-hours="${user.session_timeout_hours}" title="Edit timeout">
                   <span class="material-icons-outlined text-sm">edit</span>
                 </button>
               </div>
-              <div class="flex items-center gap-2 mt-auto">
-                <button class="btn-chip btn-edit-perms" data-id="${user.id}" data-username="${escapeHtml(user.username)}">
+              <div class="flex flex-wrap items-center gap-2 mt-auto pt-1">
+                <button class="btn-chip btn-edit-perms whitespace-nowrap" data-id="${user.id}" data-username="${escapeHtml(user.username)}">
                   Edit Permissions
                 </button>
-                <span class="flex-1"></span>
-                ${iconBtn('btn-rename', 'edit', user, 'Change username')}
-                ${iconBtn('btn-change-pw', 'key', user, 'Change password')}
-                ${toggleBtn(user)}
-                ${deleteBtn(user)}
+                <span class="flex items-center gap-1 ml-auto">
+                  ${iconBtn('btn-rename', 'edit', user, 'Change username')}
+                  ${iconBtn('btn-change-pw', 'key', user, 'Change password')}
+                  ${toggleBtn(user)}
+                  ${deleteBtn(user)}
+                </span>
               </div>
             ` : `
               <div class="text-xs text-gray-500 dark:text-gray-400 mb-3">Full access</div>
-              <div class="flex items-center gap-2 mt-auto">
-                <button class="btn-chip btn-edit-perms" data-id="${user.id}" data-username="${escapeHtml(user.username)}" data-master="1">
+              <div class="flex flex-wrap items-center gap-2 mt-auto pt-1">
+                <button class="btn-chip btn-edit-perms whitespace-nowrap" data-id="${user.id}" data-username="${escapeHtml(user.username)}" data-master="1">
                   Edit Permissions
                 </button>
-                ${user.parent_id != null ? `<button class="btn-chip btn-tier2-features" data-id="${user.id}">Fitur</button>` : ''}
-                <span class="flex-1"></span>
-                ${iconBtn('btn-rename', 'edit', user, 'Change username')}
-                ${iconBtn('btn-change-pw', 'key', user, 'Change password')}
-                ${toggleBtn(user)}
-                ${deleteBtn(user)}
+                ${user.parent_id != null ? `<button class="btn-chip btn-tier2-features whitespace-nowrap" data-id="${user.id}">Fitur</button>` : ''}
+                <span class="flex items-center gap-1 ml-auto">
+                  ${iconBtn('btn-rename', 'edit', user, 'Change username')}
+                  ${iconBtn('btn-change-pw', 'key', user, 'Change password')}
+                  ${toggleBtn(user)}
+                  ${deleteBtn(user)}
+                </span>
               </div>
             `}
           </div>
