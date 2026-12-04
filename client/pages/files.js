@@ -1211,13 +1211,13 @@ export function renderFilesPage() {
 
   main.innerHTML = `
     <div class="flex h-full">
-      <div class="flex-1 flex flex-col min-h-0">
+      <div class="flex-1 min-w-0 flex flex-col min-h-0">
         <div class="sticky top-0 z-10 bg-white dark:bg-gray-900 p-3 md:p-6 pb-0 md:pb-0">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 mb-4">
             <div class="min-w-0 overflow-hidden">
               ${renderBreadcrumb(folderStack)}
             </div>
-            <div class="flex items-center gap-1.5 md:gap-2 shrink-0">
+            <div class="flex flex-wrap items-center gap-1.5 md:gap-2 ml-auto">
               <div class="relative">
                 <span class="material-icons-outlined absolute left-2 top-1/2 -translate-y-1/2 text-base text-gray-400 pointer-events-none">search</span>
                 <input id="file-search" type="search" placeholder="Search name"
