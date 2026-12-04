@@ -151,6 +151,10 @@ async function approve(action, card) {
 async function send() {
   const text = inputEl.value.trim();
   if (!text || state.busy) return;
+  if (state.enabled === false) {
+    note('AI belum aktif. Isi Base URL dan Model di Settings > Integrations.');
+    return;
+  }
 
   inputEl.value = '';
   state.busy = true;
@@ -217,13 +221,17 @@ async function loadConfig() {
       if (cfg.can_configure) {
         const btn = panel.querySelector('#ai-goto-settings');
         btn.classList.remove('hidden');
-        btn.addEventListener('click', () => { window.location.hash = '#/settings'; toggle(false); });
+        btn.addEventListener('click', () => {
+          window.location.hash = '#/settings';
+          toggle(false);
+          // tab settings dibaca saat modul dimuat, jadi klik tabnya setelah halaman render
+          setTimeout(() => document.querySelector('#settings-tabs .settings-tab[data-target="integrations"]')?.click(), 300);
+        });
         note('AI belum aktif. Isi Base URL dan Model di Settings > Integrations.');
       } else {
         note('AI belum diatur. Hubungi admin.');
       }
-      inputEl.disabled = true;
-      sendBtn.disabled = true;
+      // input sengaja tidak dimatikan supaya tetap bisa diketik
     } else {
       panel.querySelector('#ai-model-label').textContent = cfg.model || '';
     }
@@ -256,13 +264,13 @@ export function mountAiChat() {
         <button data-mode="ask" class="px-2 py-0.5 rounded-full">Setujui</button>
         <button data-mode="auto" class="px-2 py-0.5 rounded-full">Auto</button>
       </div>
+      <button id="ai-goto-settings" class="btn-icon hidden" title="Buka Settings"><span class="material-icons-outlined text-lg">settings</span></button>
       <button id="ai-new" class="btn-icon" title="Chat baru"><span class="material-icons-outlined text-lg">add_comment</span></button>
       <button id="ai-close" class="btn-icon" title="Tutup"><span class="material-icons-outlined text-lg">close</span></button>
     </div>
     <div id="ai-log" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
     <p id="ai-notice" class="px-3 pb-1 text-[11px] text-gray-500 dark:text-gray-400"></p>
     <div class="flex items-end gap-2 p-2 border-t border-gray-200 dark:border-gray-700">
-      <button id="ai-goto-settings" class="btn-secondary text-xs px-2 py-1 hidden">Buka Settings</button>
       <textarea id="ai-input" rows="1" placeholder="Contoh: buat folder Latihan XI, lalu pindahkan soal.pdf ke sana"
         class="flex-1 resize-none px-3 py-2 text-sm rounded-lg bg-gray-100 dark:bg-gray-800 border border-transparent focus:outline-none focus:bg-white dark:focus:bg-gray-900 focus:border-blue-500"></textarea>
       <button id="ai-send" class="btn-primary text-sm px-3 py-2"><span class="material-icons-outlined text-lg">send</span></button>
