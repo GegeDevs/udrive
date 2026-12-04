@@ -20,8 +20,7 @@ const state = {
   busy: false,
   enabled: null, // null = belum diketahui
   model: null,
-  history: [], // { role, content } percakapan yang dikirim ke server
-  pending: null // { call_id, tool, args } yang menunggu persetujuan
+  loaded: false // riwayat server sudah dimuat?
 };
 
 function bubble(role, text) {
@@ -36,6 +35,30 @@ function bubble(role, text) {
   logEl.appendChild(row);
   logEl.scrollTop = logEl.scrollHeight;
   return row;
+}
+
+const WELCOME = 'Tanya apa saja soal file di drive kamu — AI bisa melihat, mencari, membuat folder, mengganti nama, memindahkan, dan menghapus ke Trash.';
+
+function clearLog() {
+  logEl.innerHTML = '';
+}
+
+// Riwayat disimpan server (tabel ai_messages), jadi reload atau perangkat lain
+// melanjutkan percakapan yang sama.
+async function loadHistoryMessages() {
+  try {
+    const res = await api('/api/ai/history');
+    clearLog();
+    const rows = res.messages || [];
+    for (const row of rows) {
+      if (row.role === 'user') bubble('user', row.content);
+      else bubble('assistant', row.content);
+    }
+    if (!rows.length) note(WELCOME);
+    state.loaded = true;
+  } catch (err) {
+    note(`Tidak bisa memuat riwayat: ${err.message}`);
+  }
 }
 
 function note(text) {
@@ -119,7 +142,6 @@ async function approve(action, card) {
       if (card) card.className = card.className.replace(/blue/g, 'red');
     } else {
       note(`Selesai: ${JSON.stringify(result).slice(0, 300)}`);
-      state.history.push({ role: 'assistant', content: `Tool ${action.tool} dijalankan oleh user: ${JSON.stringify(result).slice(0, 400)}` });
     }
   } catch (err) {
     note(`Gagal: ${err.message}`);
@@ -134,20 +156,16 @@ async function send() {
   state.busy = true;
   sendBtn.disabled = true;
   bubble('user', text);
-  state.history.push({ role: 'user', content: text });
 
   const thinking = bubble('assistant', '…');
   try {
     const res = await api('/api/ai/chat', {
       method: 'POST',
-      body: JSON.stringify({ messages: state.history, mode: state.mode })
+      body: JSON.stringify({ message: text, mode: state.mode })
     });
     thinking.remove();
 
-    if (res.reply) {
-      bubble('assistant', res.reply);
-      state.history.push({ role: 'assistant', content: res.reply });
-    }
+    if (res.reply) bubble('assistant', res.reply);
     (res.proposed || []).forEach(actionCard);
     if (res.proposed?.length) note('Aksi di atas belum dijalankan.');
     (res.actions || []).forEach(a => {
@@ -184,7 +202,8 @@ function toggle(open) {
   launcher.style.display = state.open ? 'none' : 'flex';
   if (state.open) {
     inputEl.focus();
-    if (state.enabled === null) loadConfig();
+    // urutan penting: log dibersihkan dulu, baru konfigurasi & riwayat dimuat
+    if (!state.loaded) loadConfig().finally(loadHistoryMessages);
   }
 }
 
@@ -237,6 +256,7 @@ export function mountAiChat() {
         <button data-mode="ask" class="px-2 py-0.5 rounded-full">Setujui</button>
         <button data-mode="auto" class="px-2 py-0.5 rounded-full">Auto</button>
       </div>
+      <button id="ai-new" class="btn-icon" title="Chat baru"><span class="material-icons-outlined text-lg">add_comment</span></button>
       <button id="ai-close" class="btn-icon" title="Tutup"><span class="material-icons-outlined text-lg">close</span></button>
     </div>
     <div id="ai-log" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
@@ -259,6 +279,16 @@ export function mountAiChat() {
 
   launcher.addEventListener('click', () => toggle(true));
   panel.querySelector('#ai-close').addEventListener('click', () => toggle(false));
+  panel.querySelector('#ai-new').addEventListener('click', async () => {
+    if (!confirm('Hapus seluruh riwayat chat ini?')) return;
+    try {
+      await api('/api/ai/history', { method: 'DELETE' });
+      clearLog();
+      note('Riwayat dihapus. Mulai percakapan baru.');
+    } catch (err) {
+      note(`Gagal menghapus riwayat: ${err.message}`);
+    }
+  });
   modeBtns.forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
   sendBtn.addEventListener('click', send);
   inputEl.addEventListener('keydown', e => {
@@ -266,5 +296,4 @@ export function mountAiChat() {
   });
 
   setMode(state.mode);
-  note('Tanya apa saja soal file di drive kamu — AI bisa melihat, mencari, membuat folder, mengganti nama, memindahkan, dan menghapus ke Trash.');
 }

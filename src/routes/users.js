@@ -260,6 +260,7 @@ users.put('/:id/permissions', async (c) => {
   // Slave tak boleh melebihi kapabilitas induknya — izin fitur yang dimatikan induk ikut dibuang
   const cap = await parentCapability(db, target.parent_id);
   await db.prepare('DELETE FROM user_permissions WHERE user_id = ?').bind(id).run();
+  await db.prepare('DELETE FROM ai_messages WHERE user_id = ?').bind(id).run();
   for (const perm of permissions) {
     if (cap.includes(perm)) {
       await db.prepare('INSERT OR IGNORE INTO user_permissions (user_id, permission) VALUES (?, ?)').bind(id, perm).run();

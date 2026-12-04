@@ -161,6 +161,15 @@ export async function initDB(db) {
     CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status, created_at);
     CREATE INDEX IF NOT EXISTS idx_jobs_created_by ON jobs (created_by, created_at);
 
+    CREATE TABLE IF NOT EXISTS ai_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_messages_user ON ai_messages (user_id, id);
+
     INSERT OR IGNORE INTO settings (key, value) VALUES ('share_enabled', '1');
     INSERT OR IGNORE INTO settings (key, value) VALUES ('share_folder_id', '');
     INSERT OR IGNORE INTO settings (key, value) VALUES ('share_default_expiry_days', '7');

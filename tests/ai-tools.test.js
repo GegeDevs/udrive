@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { TOOLS, TOOL_PERMISSIONS, TOOL_NAMES, runTool } from '../src/routes/ai.js';
+import { TOOLS, TOOL_PERMISSIONS, TOOL_NAMES, runTool, buildContext } from '../src/routes/ai.js';
 
 const FOLDER = 'application/vnd.google-apps.folder';
 
@@ -145,4 +145,21 @@ test('storage_info menjumlahkan kuota semua akun', async () => {
 test('list_files error kalau belum ada shared folder', async () => {
   const res = await runTool('list_files', {}, { db: makeDb(), user: master, drive: makeDrive() });
   expect(res.error).toContain('shared folder');
+});
+
+// ---- riwayat percakapan --------------------------------------------------
+test('buildContext hanya memakai 20 pesan terakhir dan menaruh pesan baru di akhir', () => {
+  const rows = [];
+  for (let i = 0; i < 30; i++) {
+    rows.push({ role: i % 2 === 0 ? 'user' : 'assistant', content: `m${i}` });
+  }
+  const ctx = buildContext(rows, 'pertanyaan baru');
+  expect(ctx.length).toBe(21);
+  expect(ctx[0].content).toBe('m10');
+  expect(ctx[ctx.length - 1]).toEqual({ role: 'user', content: 'pertanyaan baru' });
+});
+
+test('buildContext membuang role lain dan konten kosong jadi string', () => {
+  const ctx = buildContext([{ role: 'system', content: 'abaikan' }, { role: 'tool', content: 'x' }, { role: 'assistant', content: null }], 'hai');
+  expect(ctx).toEqual([{ role: 'assistant', content: '' }, { role: 'user', content: 'hai' }]);
 });

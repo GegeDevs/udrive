@@ -298,6 +298,35 @@ function toolResult(value) {
   return text.length > TOOL_RESULT_LIMIT ? `${text.slice(0, TOOL_RESULT_LIMIT)}…(dipotong)` : text;
 }
 
+// Riwayat chat disimpan per user supaya reload / perangkat lain melanjutkan
+// percakapan yang sama. Hanya 20 pesan terakhir yang dikirim ke model.
+const HISTORY_LOAD = 50;
+const HISTORY_CONTEXT = 20;
+
+export function buildContext(rows, message) {
+  return rows
+    .filter(r => r.role === 'user' || r.role === 'assistant')
+    .slice(-HISTORY_CONTEXT)
+    .map(r => ({ role: r.role, content: String(r.content || '') }))
+    .concat([{ role: 'user', content: message }]);
+}
+
+async function loadHistory(db, userId, limit = HISTORY_LOAD) {
+  const { results } = await db
+    .prepare('SELECT id, role, content, created_at FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT ?')
+    .bind(userId, limit).all();
+  return results.reverse();
+}
+
+async function appendMessage(db, userId, role, content) {
+  await db.prepare('INSERT INTO ai_messages (user_id, role, content) VALUES (?, ?, ?)')
+    .bind(userId, role, content).run();
+}
+
+function actionSummary(items) {
+  return items.map(i => `${i.tool}(${JSON.stringify(i.args || {})})`).join('; ');
+}
+
 // Satu putaran percakapan ke endpoint OpenAI-compatible.
 async function callModel(cfg, messages) {
   const headers = { 'Content-Type': 'application/json' };
@@ -349,6 +378,29 @@ ai.get('/config', async (c) => {
   });
 });
 
+ai.get('/history', async (c) => {
+  const user = c.get('user');
+  let err = requireAuth(c, user);
+  if (err) return err;
+  err = requirePermission(c, user, 'drive:view');
+  if (err) return err;
+
+  const limit = Math.min(100, Math.max(1, Number(c.req.query('limit')) || HISTORY_LOAD));
+  const messages = await loadHistory(c.get('db'), user.id, limit);
+  return c.json({ messages });
+});
+
+ai.delete('/history', async (c) => {
+  const user = c.get('user');
+  let err = requireAuth(c, user);
+  if (err) return err;
+  err = requirePermission(c, user, 'drive:view');
+  if (err) return err;
+
+  await c.get('db').prepare('DELETE FROM ai_messages WHERE user_id = ?').bind(user.id).run();
+  return c.json({ success: true });
+});
+
 ai.post('/chat', async (c) => {
   const user = c.get('user');
   let err = requireAuth(c, user);
@@ -362,16 +414,15 @@ ai.post('/chat', async (c) => {
   if (!cfg.baseUrl || !cfg.model) return c.json({ error: 'AI endpoint belum diatur di Settings > Integrations' }, 400);
 
   const body = await c.req.json().catch(() => ({}));
-  const history = Array.isArray(body.messages) ? body.messages : [];
+  const text = String(body.message || '').trim();
+  if (!text) return c.json({ error: 'message wajib diisi' }, 400);
   const mode = body.mode === 'auto' ? 'auto' : 'ask';
 
   const messages = [
     { role: 'system', content: SYSTEM_PROMPT },
-    ...history
-      .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-      .slice(-20)
-      .map(m => ({ role: m.role, content: m.content }))
+    ...buildContext(await loadHistory(db, user.id), text)
   ];
+  await appendMessage(db, user.id, 'user', text);
 
   const ctx = { env: c.env, db, user, drive };
   const done = [];
@@ -382,11 +433,17 @@ ai.post('/chat', async (c) => {
 
     const toolCalls = message.tool_calls || [];
     if (!toolCalls.length) {
-      return c.json({ reply: message.content || '', actions: done });
+      const reply = message.content || '';
+      if (reply) await appendMessage(db, user.id, 'assistant', reply);
+      return c.json({ reply, actions: done });
     }
 
     if (mode === 'ask') {
-      return c.json({ reply: message.content || '', proposed: toProposals(toolCalls) });
+      const proposed = toProposals(toolCalls);
+      const reply = message.content || '';
+      const stored = [reply, `[usul aksi: ${actionSummary(proposed)}]`].filter(Boolean).join('\n');
+      await appendMessage(db, user.id, 'assistant', stored);
+      return c.json({ reply, proposed });
     }
 
     messages.push(message);
@@ -401,7 +458,9 @@ ai.post('/chat', async (c) => {
     }
   }
 
-  return c.json({ reply: 'Batas langkah tercapai. Coba persempit permintaannya.', actions: done });
+  const reply = 'Batas langkah tercapai. Coba persempit permintaannya.';
+  await appendMessage(db, user.id, 'assistant', reply);
+  return c.json({ reply, actions: done });
 });
 
 ai.post('/execute', async (c) => {
@@ -422,6 +481,8 @@ ai.post('/execute', async (c) => {
     results.push({ tool: action.tool, args: action.args || {}, result });
     const ok = !result.error;
     await logActivity(db, user.id, user.username, 'ai_action', `${action.tool} ${ok ? 'ok' : 'gagal'}`, JSON.stringify(result).slice(0, 500));
+    await appendMessage(db, user.id, 'assistant',
+      `Aksi ${action.tool} ${ok ? 'berhasil' : 'gagal'}: ${String(result.error || JSON.stringify(result)).slice(0, 300)}`);
   }
   return c.json({ results });
 });
