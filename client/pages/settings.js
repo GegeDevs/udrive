@@ -9,6 +9,7 @@ import { updateLastDeployTime } from '../update-timestamp.js';
 // Auto-save helpers: text inputs are saved after a debounce (and immediately
 // on blur/Enter via the change event); checkboxes/selects save on change.
 const autosaveTimers = {};
+let settingsTab = localStorage.getItem('udrive-settings-tab') || 'general';
 
 function scheduleAutoSave(id, fn, ms = 800) {
   clearTimeout(autosaveTimers[id]);
@@ -35,10 +36,15 @@ export function renderSettingsPage() {
   main.innerHTML = `
     <div class="p-3 md:p-6 max-w-2xl">
       <h2 class="text-xl md:text-2xl font-semibold mb-2">Settings</h2>
-      <p class="text-xs text-gray-500 dark:text-gray-400 mb-6">Changes are saved automatically.</p>
+      <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">Changes are saved automatically.</p>
+
+      <div id="settings-tabs" class="flex items-center gap-1 mb-6 border-b border-gray-200 dark:border-gray-700 overflow-x-auto scrollbar-hide">
+        ${[['general', 'General'], ['appearance', 'Appearance'], ['integrations', 'Integrations'], ['maintenance', 'Maintenance'], ['data', 'Database']].map(([id, label]) => `
+          <button class="settings-tab shrink-0 px-3 py-2 -mb-px text-sm font-medium border-b-2 border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors" data-target="${id}">${label}</button>`).join('')}
+      </div>
 
       <div class="space-y-8">
-        ${hasPermission('settings:edit') ? `<section>
+        ${hasPermission('settings:edit') ? `<section data-tab="general">
           <h3 class="text-lg font-medium mb-4">Shared Folder</h3>
           <div class="space-y-4">
             <div>
@@ -49,7 +55,7 @@ export function renderSettingsPage() {
           </div>
         </section>` : ''}
 
-        <section>
+        <section data-tab="appearance">
           <h3 class="text-lg font-medium mb-4">Appearance</h3>
           <div class="space-y-4">
             <div>
@@ -89,7 +95,7 @@ export function renderSettingsPage() {
           </div>
         </section>
 
-        <section>
+        <section data-tab="general">
           <h3 class="text-lg font-medium mb-4">Download</h3>
           <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Average Download Speed (MBps)</label>
@@ -98,7 +104,7 @@ export function renderSettingsPage() {
           </div>
         </section>
 
-        ${hasPermission('settings:edit') ? `<section>
+        ${hasPermission('settings:edit') ? `<section data-tab="general">
           <h3 class="text-lg font-medium mb-4">Performance</h3>
           <div class="space-y-3">
             <div>
@@ -109,7 +115,7 @@ export function renderSettingsPage() {
           </div>
         </section>` : ''}
 
-        ${hasPermission('settings:edit') ? `<section>
+        ${hasPermission('settings:edit') ? `<section data-tab="integrations">
           <h3 class="text-lg font-medium mb-4">Integrations</h3>
           <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Google OAuth and Turnstile credentials. Leave a field empty to use the value from .env / environment variables. Changes apply immediately.</p>
           <div class="space-y-3">
@@ -138,7 +144,7 @@ export function renderSettingsPage() {
           </div>
         </section>` : ''}
 
-        ${hasPermission('settings:keepalive') ? `<section>
+        ${hasPermission('settings:keepalive') ? `<section data-tab="maintenance">
           <h3 class="text-lg font-medium mb-4">Keep-Alive</h3>
           <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Automatically generate activity on all accounts to prevent Google from deleting inactive accounts. A small file is uploaded and immediately deleted from each account.</p>
           <div class="space-y-3">
@@ -165,7 +171,7 @@ export function renderSettingsPage() {
           </div>
         </section>` : ''}
 
-        ${hasPermission('settings:edit') ? `<section>
+        ${hasPermission('settings:edit') ? `<section data-tab="maintenance">
           <h3 class="text-lg font-medium mb-4">Logging</h3>
           <div class="space-y-3">
             <label class="flex items-center justify-between cursor-pointer">
@@ -185,7 +191,7 @@ export function renderSettingsPage() {
           </div>
         </section>` : ''}
 
-        ${hasPermission('settings:database') ? `<section>
+        ${hasPermission('settings:database') ? `<section data-tab="data">
           <h3 class="text-lg font-medium mb-4">Database</h3>
           <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Download or upload database for migration between UDrive instances.</p>
           <div class="space-y-3">
@@ -226,7 +232,7 @@ export function renderSettingsPage() {
           </div>
         </section>` : ''}
 
-        <section>
+        <section data-tab="general">
           <h3 class="text-lg font-medium mb-4">About</h3>
           <div class="text-sm text-gray-600 dark:text-gray-400 space-y-1">
             <p><strong>UDrive</strong> — Unified Google Drive Manager</p>
@@ -234,7 +240,7 @@ export function renderSettingsPage() {
           </div>
         </section>
 
-        <section>
+        <section data-tab="general">
           <h3 class="text-lg font-medium mb-4">Session</h3>
           <button id="btn-logout" class="btn-secondary text-sm text-red-600 dark:text-red-400">
             <span class="material-icons-outlined text-lg">logout</span>
@@ -246,6 +252,28 @@ export function renderSettingsPage() {
   `;
 
   loadSettings();
+
+  // Tabs: drop the ones whose panels the current user cannot see.
+  const tabBtns = [...main.querySelectorAll('.settings-tab')].filter(btn => main.querySelector(`[data-tab="${btn.dataset.target}"]`));
+  main.querySelectorAll('.settings-tab').forEach(btn => { if (!tabBtns.includes(btn)) btn.remove(); });
+
+  function applySettingsTab(id) {
+    if (!tabBtns.some(b => b.dataset.target === id)) id = tabBtns[0]?.dataset.target || 'general';
+    settingsTab = id;
+    localStorage.setItem('udrive-settings-tab', id);
+    tabBtns.forEach(b => {
+      const on = b.dataset.target === id;
+      b.classList.toggle('border-blue-600', on);
+      b.classList.toggle('text-blue-600', on);
+      b.classList.toggle('dark:text-blue-400', on);
+      b.classList.toggle('border-transparent', !on);
+      b.classList.toggle('text-gray-500', !on);
+      b.classList.toggle('dark:text-gray-400', !on);
+    });
+    main.querySelectorAll('[data-tab]').forEach(sec => sec.classList.toggle('hidden', sec.dataset.tab !== id));
+  }
+  tabBtns.forEach(b => b.addEventListener('click', () => applySettingsTab(b.dataset.target)));
+  applySettingsTab(settingsTab);
 
   main.querySelectorAll('.theme-btn').forEach(btn => {
     btn.addEventListener('click', () => {
