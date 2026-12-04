@@ -20,6 +20,7 @@ import { renderApiDocsPage } from './pages/api-docs.js';
 import { renderSharePublicPage } from './pages/share-public.js';
 import { renderFileSharePage, destroyFileSharePage } from './pages/file-share.js';
 import { showLogoutModal } from './components/logout-modal.js';
+import { mountAiChat } from './components/ai-chat.js';
 import { api } from './api.js';
 import { setCurrentUser, hasPermission, hasPageAccess, canUseFeature } from './auth-state.js';
 import { loadTimeSettings } from './time-utils.js';
@@ -68,6 +69,7 @@ async function initApp() {
     renderSidebar();
     initSidebarToggle();
     initMobileNav();
+    if (hasPermission('drive:view')) mountAiChat();
 
     document.getElementById('sidebar')?.classList.remove('!hidden');
     document.getElementById('mobile-nav')?.classList.remove('hidden');

@@ -141,6 +141,28 @@ export function renderSettingsPage() {
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Turnstile Secret Key</label>
               <input type="password" id="input-turnstile-secret-key" spellcheck="false" autocomplete="off" class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none" placeholder="From .env">
             </div>
+            <div class="pt-4 mt-2 border-t border-gray-200 dark:border-gray-700 space-y-3">
+              <label class="flex items-center justify-between cursor-pointer">
+                <div>
+                  <p class="text-sm font-medium text-gray-700 dark:text-gray-300">AI Chat</p>
+                  <p class="text-xs text-gray-500 dark:text-gray-400">Asisten di pojok kanan bawah: mencari, membuat folder, mengganti nama, memindahkan, dan menghapus file ke Trash lewat percakapan.</p>
+                </div>
+                <input type="checkbox" id="toggle-ai" class="w-5 h-5 rounded border-gray-300 dark:border-gray-600 text-blue-600">
+              </label>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Base URL (OpenAI-compatible)</label>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">Ollama: <code>http://localhost:11434/v1</code> — LM Studio: <code>http://localhost:1234/v1</code> — atau OpenRouter/OpenAI.</p>
+                <input type="text" id="input-ai-base-url" spellcheck="false" class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none" placeholder="http://localhost:11434/v1">
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Model</label>
+                <input type="text" id="input-ai-model" spellcheck="false" class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none" placeholder="mis. qwen2.5:7b">
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">API Key (opsional)</label>
+                <input type="password" id="input-ai-api-key" spellcheck="false" autocomplete="off" class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none" placeholder="Kosongkan kalau endpoint tidak butuh key">
+              </div>
+            </div>
           </div>
         </section>` : ''}
 
@@ -337,7 +359,10 @@ export function renderSettingsPage() {
     ['input-google-client-id', 'google_client_id'],
     ['input-google-client-secret', 'google_client_secret'],
     ['input-turnstile-site-key', 'turnstile_site_key'],
-    ['input-turnstile-secret-key', 'turnstile_secret_key']
+    ['input-turnstile-secret-key', 'turnstile_secret_key'],
+    ['input-ai-base-url', 'ai_base_url'],
+    ['input-ai-model', 'ai_model'],
+    ['input-ai-api-key', 'ai_api_key']
   ];
   for (const [id, key] of integrationFields) {
     const el = main.querySelector(`#${id}`);
@@ -359,6 +384,16 @@ export function renderSettingsPage() {
       }
     });
   }
+
+  main.querySelector('#toggle-ai')?.addEventListener('change', async (e) => {
+    try {
+      await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ai_enabled: e.target.checked ? '1' : '0' }) });
+      showToast(`AI chat ${e.target.checked ? 'enabled' : 'disabled'}`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+      e.target.checked = !e.target.checked;
+    }
+  });
 
   main.querySelector('#toggle-activity')?.addEventListener('change', async (e) => {
     try {
@@ -542,6 +577,16 @@ async function loadSettings() {
     for (const [id, key] of integrationFields) {
       const el = document.getElementById(id);
       if (el && settings[key]) el.value = settings[key];
+    }
+    const aiToggle = document.getElementById('toggle-ai');
+    if (aiToggle) aiToggle.checked = settings.ai_enabled !== '0';
+    const aiBase = document.getElementById('input-ai-base-url');
+    if (aiBase && settings.ai_base_url) aiBase.value = settings.ai_base_url;
+    const aiModel = document.getElementById('input-ai-model');
+    if (aiModel && settings.ai_model) aiModel.value = settings.ai_model;
+    const aiKey = document.getElementById('input-ai-api-key');
+    if (aiKey && settings.ai_api_key_set === '1') {
+      aiKey.placeholder = 'Tersimpan — kosongkan lalu isi ulang untuk mengganti';
     }
     const redirectDisplay = document.getElementById('redirect-uri-display');
     if (redirectDisplay) {

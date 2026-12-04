@@ -11,6 +11,18 @@ const settings = new Hono();
 
 const EXPORT_TABLES = ['accounts', 'settings', 'file_owners', 'users', 'user_permissions'];
 
+// Nilai rahasia tidak pernah dikirim ke client; hanya penanda sudah diisi.
+const SECRET_KEYS = ['ai_api_key'];
+
+function maskSecrets(obj) {
+  for (const key of SECRET_KEYS) {
+    if (obj[key] === undefined) continue;
+    obj[`${key}_set`] = obj[key] === '' ? '0' : '1';
+    delete obj[key];
+  }
+  return obj;
+}
+
 settings.get('/', async (c) => {
   const user = c.get('user');
   const err = requireAuth(c, user);
@@ -26,13 +38,13 @@ settings.get('/', async (c) => {
       "SELECT key, value FROM settings WHERE key LIKE '%:' || ? AND key NOT LIKE 'dl_token:%' AND key NOT LIKE 'csrf:%'"
     ).bind(me).all();
     for (const row of own) obj[row.key.slice(0, row.key.length - me.length - 1)] = row.value;
-    return c.json(obj);
+    return c.json(maskSecrets(obj));
   }
   const { results } = await db.prepare("SELECT key, value FROM settings WHERE key NOT LIKE '%:%'").all();
   for (const row of results) obj[row.key] = row.value;
   const mine = await getSharedFolderId(db, user);
   if (mine) obj.shared_folder_id = mine;
-  return c.json(obj);
+  return c.json(maskSecrets(obj));
 });
 
 settings.put('/', async (c) => {

@@ -46,6 +46,7 @@ Production: access via `localhost:3000`.
 - `src/routes/share.js` — Public file share routes and admin share management
 - `src/routes/api-keys.js` — API key management (CRUD, settings)
 - `src/routes/api-v1.js` — Public API endpoints (auth via API key, rate limited)
+- `src/routes/ai.js` — AI chat (`/api/ai/chat`, `/execute`, `/config`): OpenAI-compatible tool-calling loop over the Drive services; tools gated by the caller's drive permissions
 
 **Frontend** (`client/`): Vanilla JS SPA built with Vite + TailwindCSS v4.
 
@@ -70,6 +71,7 @@ Production: access via `localhost:3000`.
 - `client/components/sidebar.js` — Nav filtered by hasPageAccess, storage bar/donut, transfer summary, collapsed mode
 - `client/components/transfer-panel.js` — Unified floating panel for uploads/downloads/transfers with pause/cancel, floating button when hidden
 - `client/components/logout-modal.js` — Confirmation modal
+- `client/components/ai-chat.js` — Floating AI chat panel (bottom-right bubble); modes "Setujui" (approve each action) and "Auto"
 - `client/components/context-menu.js` — Right-click menu with viewport boundary detection
 - `client/components/breadcrumb.js` — Folder navigation breadcrumb
 
