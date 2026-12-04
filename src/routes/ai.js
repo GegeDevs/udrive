@@ -15,7 +15,13 @@ const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const MAX_STEPS = 5;
 const TOOL_RESULT_LIMIT = 4000;
 const MODEL_TIMEOUT_MS = 60000;
-const HISTORY_KEEP = 200; // baris per user, sisanya dipangkas
+// Sesi chat: percakapan dimiliki client (localStorage) dan disalin ke server
+// secara append-only; batasnya sama seperti desain UMail.
+const SESSION_MAX = 15;
+const MESSAGE_MAX = 60;
+const MESSAGE_CHARS = 4000;
+const CONTEXT_MESSAGES = 8;
+const SESSION_ID_RE = /^[a-zA-Z0-9_-]{8,40}$/;
 const USER_MSG_PER_HOUR = 30;
 // Tool yang hanya membaca tidak pernah minta konfirmasi.
 export const READ_TOOLS = new Set(['list_files', 'search_files', 'storage_info', 'file_link']);
@@ -332,32 +338,44 @@ function toolResult(value) {
   return text.length > TOOL_RESULT_LIMIT ? `${text.slice(0, TOOL_RESULT_LIMIT)}…(dipotong)` : text;
 }
 
-// Riwayat chat disimpan per user supaya reload / perangkat lain melanjutkan
-// percakapan yang sama. Hanya 20 pesan terakhir yang dikirim ke model.
-const HISTORY_LOAD = 50;
-const HISTORY_CONTEXT = 20;
-
-export function buildContext(rows, message) {
-  return rows
-    .filter(r => r.role === 'user' || r.role === 'assistant')
-    .slice(-HISTORY_CONTEXT)
-    .map(r => ({ role: r.role, content: String(r.content || '') }))
-    .concat([{ role: 'user', content: message }]);
+// Transcript dikirim client; server hanya memakai 8 pesan terakhir sebagai
+// konteks ke model (pesan terbaru selalu dari user).
+export function buildChatContext(messages) {
+  return (Array.isArray(messages) ? messages : [])
+    .filter(m => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string')
+    .map(m => ({ role: m.role, content: m.content.slice(0, MESSAGE_CHARS) }))
+    .filter(m => m.content.trim())
+    .slice(-CONTEXT_MESSAGES);
 }
 
-async function loadHistory(db, userId, limit = HISTORY_LOAD) {
-  const { results } = await db
-    .prepare('SELECT id, role, content, created_at FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT ?')
-    .bind(userId, limit).all();
-  return results.reverse();
+export function sanitizeStoredMessages(messages) {
+  return (Array.isArray(messages) ? messages : [])
+    .filter(m => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string' && m.content.trim())
+    .slice(-MESSAGE_MAX)
+    .map(m => ({
+      clientId: String(m.clientId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 60),
+      role: m.role,
+      content: m.content.slice(0, MESSAGE_CHARS),
+      createdAt: Number(m.createdAt) || Date.now()
+    }))
+    .filter(m => m.clientId);
 }
 
-async function appendMessage(db, userId, role, content) {
-  await db.prepare('INSERT INTO ai_messages (user_id, role, content) VALUES (?, ?, ?)')
-    .bind(userId, role, content).run();
-  await db.prepare(`DELETE FROM ai_messages WHERE user_id = ?
-    AND id <= (SELECT id FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`)
-    .bind(userId, userId, HISTORY_KEEP).run();
+async function loadSessions(db, userId) {
+  const { results: rows } = await db.prepare(`SELECT id, title, updated_at FROM ai_chat_sessions
+    WHERE user_id = ? AND deleted = 0 ORDER BY updated_at DESC LIMIT ${SESSION_MAX}`).bind(userId).all();
+  const sessions = [];
+  for (const row of rows) {
+    const { results: stored } = await db.prepare(`SELECT client_id, role, content, created_at FROM ai_messages
+      WHERE user_id = ? AND session_id = ? ORDER BY id ASC`).bind(userId, row.id).all();
+    sessions.push({
+      id: row.id,
+      title: row.title,
+      updatedAt: row.updated_at,
+      messages: stored.map(m => ({ clientId: m.client_id, role: m.role, content: m.content, createdAt: m.created_at }))
+    });
+  }
+  return sessions;
 }
 
 // Baca saja: langsung. Mode Setujui: semua perubahan dikonfirmasi.
@@ -367,10 +385,6 @@ export function needsApproval(toolCalls, mode) {
   if (!writes.length) return false;
   if (mode !== 'auto') return true;
   return writes.some(tc => DESTRUCTIVE_TOOLS.has(tc.function?.name));
-}
-
-function actionSummary(items) {
-  return items.map(i => `${i.tool}(${JSON.stringify(i.args || {})})`).join('; ');
 }
 
 // Satu putaran percakapan ke endpoint OpenAI-compatible.
@@ -432,20 +446,71 @@ ai.get('/history', async (c) => {
   err = requirePermission(c, user, 'drive:view');
   if (err) return err;
 
-  const limit = Math.min(100, Math.max(1, Number(c.req.query('limit')) || HISTORY_LOAD));
-  const messages = await loadHistory(c.get('db'), user.id, limit);
-  return c.json({ messages });
+  return c.json({ sessions: await loadSessions(c.get('db'), user.id) });
 });
 
-ai.delete('/history', async (c) => {
+// Append-only: client_id duplikat diabaikan, jadi dua perangkat tidak saling menimpa.
+ai.post('/history/sessions/:id/messages', async (c) => {
   const user = c.get('user');
   let err = requireAuth(c, user);
   if (err) return err;
   err = requirePermission(c, user, 'drive:view');
   if (err) return err;
 
-  await c.get('db').prepare('DELETE FROM ai_messages WHERE user_id = ?').bind(user.id).run();
-  return c.json({ success: true });
+  const id = String(c.req.param('id') || '');
+  if (!SESSION_ID_RE.test(id)) return c.json({ error: 'ID sesi tidak valid' }, 400);
+
+  const db = c.get('db');
+  const body = await c.req.json().catch(() => ({}));
+  const messages = sanitizeStoredMessages(body.messages);
+  if (!messages.length) return c.json({ error: 'messages wajib diisi' }, 400);
+
+  const existing = await db.prepare('SELECT deleted FROM ai_chat_sessions WHERE id = ? AND user_id = ?')
+    .bind(id, user.id).first();
+  if (existing?.deleted) return c.json({ error: 'Chat sudah dihapus' }, 410);
+
+  await db.prepare(`INSERT INTO ai_chat_sessions (id, user_id, title, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(id, user_id) DO UPDATE SET
+      title = CASE WHEN ai_chat_sessions.title = '' THEN excluded.title ELSE ai_chat_sessions.title END,
+      updated_at = excluded.updated_at
+    WHERE ai_chat_sessions.deleted = 0`)
+    .bind(id, user.id, String(body.title || '').slice(0, 80), Date.now()).run();
+
+  const insert = db.prepare(`INSERT OR IGNORE INTO ai_messages (user_id, session_id, client_id, role, content, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)`);
+  let appended = 0;
+  for (const m of messages) {
+    const res = await insert.bind(user.id, id, m.clientId, m.role, m.content, m.createdAt).run();
+    if (res?.meta?.changes) appended += 1;
+  }
+
+  // pangkas: 60 pesan terbaru per sesi, 15 sesi terbaru per user
+  await db.prepare(`DELETE FROM ai_messages WHERE user_id = ? AND session_id = ? AND id NOT IN (
+      SELECT id FROM ai_messages WHERE user_id = ? AND session_id = ? ORDER BY id DESC LIMIT ${MESSAGE_MAX})`)
+    .bind(user.id, id, user.id, id).run();
+  const { results: stale } = await db.prepare(`SELECT id FROM ai_chat_sessions WHERE user_id = ? AND deleted = 0
+    ORDER BY updated_at DESC LIMIT -1 OFFSET ${SESSION_MAX}`).bind(user.id).all();
+  for (const session of stale) {
+    await db.prepare('DELETE FROM ai_messages WHERE user_id = ? AND session_id = ?').bind(user.id, session.id).run();
+    await db.prepare('DELETE FROM ai_chat_sessions WHERE user_id = ? AND id = ?').bind(user.id, session.id).run();
+  }
+
+  return c.json({ ok: true, appended });
+});
+
+ai.delete('/history/sessions/:id', async (c) => {
+  const user = c.get('user');
+  let err = requireAuth(c, user);
+  if (err) return err;
+  err = requirePermission(c, user, 'drive:view');
+  if (err) return err;
+
+  const db = c.get('db');
+  const id = String(c.req.param('id') || '');
+  await db.prepare('UPDATE ai_chat_sessions SET deleted = 1, title = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+    .bind('', Date.now(), id, user.id).run();
+  await db.prepare('DELETE FROM ai_messages WHERE user_id = ? AND session_id = ?').bind(user.id, id).run();
+  return c.json({ ok: true });
 });
 
 ai.post('/chat', async (c) => {
@@ -461,23 +526,22 @@ ai.post('/chat', async (c) => {
   if (!cfg.baseUrl || !cfg.model) return c.json({ error: 'AI endpoint belum diatur di Settings > Integrations' }, 400);
 
   const body = await c.req.json().catch(() => ({}));
-  const text = String(body.message || '').trim();
-  if (!text) return c.json({ error: 'message wajib diisi' }, 400);
+  const context = buildChatContext(body.messages);
+  if (!context.length || context[context.length - 1].role !== 'user') {
+    return c.json({ error: 'messages wajib diisi dan pesan terakhir dari user' }, 400);
+  }
   const mode = body.mode === 'auto' ? 'auto' : 'ask';
 
-  // Batas per user: tiap pesan bisa memicu MAX_STEPS panggilan model.
+  // Batas per user: tiap pesan bisa memicu MAX_STEPS panggilan model. Hanya
+  // baris hasil sinkron client (client_id terisi) yang dihitung.
   const recent = await db.prepare(`SELECT COUNT(*) AS n FROM ai_messages
-    WHERE user_id = ? AND role = 'user' AND created_at >= datetime('now', '-1 hour')`)
-    .bind(user.id).first();
+    WHERE user_id = ? AND role = 'user' AND client_id != '' AND created_at >= ?`)
+    .bind(user.id, Date.now() - 3600000).first();
   if ((recent?.n || 0) >= USER_MSG_PER_HOUR) {
     return c.json({ error: `Batas ${USER_MSG_PER_HOUR} pesan per jam tercapai. Coba lagi nanti.` }, 429);
   }
 
-  const messages = [
-    { role: 'system', content: SYSTEM_PROMPT },
-    ...buildContext(await loadHistory(db, user.id), text)
-  ];
-  await appendMessage(db, user.id, 'user', text);
+  const messages = [{ role: 'system', content: SYSTEM_PROMPT }, ...context];
 
   const ctx = { env: c.env, db, user, drive };
   const done = [];
@@ -488,17 +552,11 @@ ai.post('/chat', async (c) => {
 
     const toolCalls = message.tool_calls || [];
     if (!toolCalls.length) {
-      const reply = message.content || '';
-      if (reply) await appendMessage(db, user.id, 'assistant', reply);
-      return c.json({ reply, actions: done });
+      return c.json({ reply: message.content || '', actions: done });
     }
 
     if (needsApproval(toolCalls, mode)) {
-      const proposed = toProposals(toolCalls);
-      const reply = message.content || '';
-      const stored = [reply, `[usul aksi: ${actionSummary(proposed)}]`].filter(Boolean).join('\n');
-      await appendMessage(db, user.id, 'assistant', stored);
-      return c.json({ reply, proposed });
+      return c.json({ reply: message.content || '', proposed: toProposals(toolCalls) });
     }
 
     messages.push(message);
@@ -513,9 +571,7 @@ ai.post('/chat', async (c) => {
     }
   }
 
-  const reply = 'Batas langkah tercapai. Coba persempit permintaannya.';
-  await appendMessage(db, user.id, 'assistant', reply);
-  return c.json({ reply, actions: done });
+  return c.json({ reply: 'Batas langkah tercapai. Coba persempit permintaannya.', actions: done });
 });
 
 ai.post('/execute', async (c) => {
@@ -536,8 +592,6 @@ ai.post('/execute', async (c) => {
     results.push({ tool: action.tool, args: action.args || {}, result });
     const ok = !result.error;
     await logActivity(db, user.id, user.username, 'ai_action', `${action.tool} ${ok ? 'ok' : 'gagal'}`, JSON.stringify(result).slice(0, 500));
-    await appendMessage(db, user.id, 'assistant',
-      `Aksi ${action.tool} ${ok ? 'berhasil' : 'gagal'}: ${String(result.error || JSON.stringify(result)).slice(0, 300)}`);
   }
   return c.json({ results });
 });

@@ -46,7 +46,7 @@ Production: access via `localhost:3000`.
 - `src/routes/share.js` — Public file share routes and admin share management
 - `src/routes/api-keys.js` — API key management (CRUD, settings)
 - `src/routes/api-v1.js` — Public API endpoints (auth via API key, rate limited)
-- `src/routes/ai.js` — AI chat (`/api/ai/chat`, `/execute`, `/config`): OpenAI-compatible tool-calling loop over the Drive services; tools gated by the caller's drive permissions
+- `src/routes/ai.js` — AI chat: OpenAI-compatible tool-calling loop over the Drive services (`/api/ai/chat`, `/execute`, `/config`, `/history` + `/history/sessions/:id/messages`), tools gated by the caller's drive permissions. Riwayat = sesi append-only (`ai_chat_sessions` + `ai_messages.session_id/client_id`); percakapan dimiliki client, server hanya menyimpan salinan
 
 **Frontend** (`client/`): Vanilla JS SPA built with Vite + TailwindCSS v4.
 
@@ -71,7 +71,7 @@ Production: access via `localhost:3000`.
 - `client/components/sidebar.js` — Nav filtered by hasPageAccess, storage bar/donut, transfer summary, collapsed mode
 - `client/components/transfer-panel.js` — Unified floating panel for uploads/downloads/transfers with pause/cancel, floating button when hidden
 - `client/components/logout-modal.js` — Confirmation modal
-- `client/components/ai-chat.js` — Floating AI chat panel (bottom-right bubble); modes "Setujui" (approve each action) and "Auto"
+- `client/components/ai-chat.js` — AI chat drawer kanan (bubble kanan bawah): sesi tersimpan (localStorage + sinkron server), dropdown riwayat, markdown via `client/lib/ai-markdown.js`, kartu persetujuan Batal/Setujui/Selalu izinkan (Selalu izinkan = mode Auto; chip di baris input untuk balik ke Setujui)
 - `client/components/context-menu.js` — Right-click menu with viewport boundary detection
 - `client/components/breadcrumb.js` — Folder navigation breadcrumb
 
@@ -98,6 +98,8 @@ SQLite at `data/udrive.db` (native, gitignored) or `/app/data/udrive.db` in Dock
 - `users` — Username, password_hash, role (master/slave), session_timeout_hours
 - `user_permissions` — Per-user permission grants
 - `sessions` — Session tokens with expiry
+- `ai_chat_sessions` — Chat sessions per user (title, updated_at, soft delete)
+- `ai_messages` — Chat messages: session_id + client_id (append-only, idempoten antar perangkat); baris lama tanpa client_id = sesi `legacy`
 - `activity_log` — User action tracking
 - `system_log` — System event tracking
 - `api_keys` — API key management (name, hash, prefix, permissions, rate_limit, expires_at)

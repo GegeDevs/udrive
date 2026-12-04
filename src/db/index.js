@@ -170,6 +170,16 @@ export async function initDB(db) {
     );
     CREATE INDEX IF NOT EXISTS idx_ai_messages_user ON ai_messages (user_id, id);
 
+    CREATE TABLE IF NOT EXISTS ai_chat_sessions (
+      id TEXT NOT NULL,
+      user_id INTEGER NOT NULL,
+      title TEXT DEFAULT '',
+      updated_at INTEGER NOT NULL,
+      deleted INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_chat_sessions_user ON ai_chat_sessions (user_id, updated_at DESC);
+
     INSERT OR IGNORE INTO settings (key, value) VALUES ('share_enabled', '1');
     INSERT OR IGNORE INTO settings (key, value) VALUES ('share_folder_id', '');
     INSERT OR IGNORE INTO settings (key, value) VALUES ('share_default_expiry_days', '7');
@@ -194,6 +204,16 @@ export async function initDB(db) {
   await db.exec('CREATE INDEX IF NOT EXISTS idx_accounts_owner ON accounts (owner_id)');
   // backfill: slave lama tetap punya induk, akun lama tetap milik Tier 1 (admin pertama)
   await db.exec("UPDATE users SET parent_id = 1 WHERE role = 'slave' AND parent_id IS NULL AND id != 1");
+  // Chat AI pindah ke model sesi: pesan punya session_id + client_id (append-only,
+  // idempoten antar perangkat). Pesan lama jadi satu sesi "Chat lama".
+  try { await db.prepare('SELECT session_id FROM ai_messages LIMIT 0').all(); } catch {
+    db.exec("ALTER TABLE ai_messages ADD COLUMN session_id TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE ai_messages ADD COLUMN client_id TEXT NOT NULL DEFAULT ''");
+  }
+  await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_messages_client ON ai_messages (user_id, session_id, client_id) WHERE client_id != ''");
+  await db.exec("UPDATE ai_messages SET session_id = 'legacy' WHERE session_id = ''");
+  await db.exec(`INSERT OR IGNORE INTO ai_chat_sessions (id, user_id, title, updated_at, deleted)
+    SELECT 'legacy', user_id, 'Chat lama', 0, 0 FROM ai_messages GROUP BY user_id`);
   await db.exec('UPDATE accounts SET owner_id = 1 WHERE owner_id IS NULL');
   // folder share legacy disalin ke kunci milik Tier 1 agar tiap tier punya folder sendiri
   const tier1 = await db.prepare('SELECT id FROM users WHERE parent_id IS NULL ORDER BY id LIMIT 1').first();

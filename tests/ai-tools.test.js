@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { TOOLS, TOOL_PERMISSIONS, TOOL_NAMES, runTool, buildContext, needsApproval, DESTRUCTIVE_TOOLS, READ_TOOLS } from '../src/routes/ai.js';
+import { TOOLS, TOOL_PERMISSIONS, TOOL_NAMES, runTool, buildChatContext, sanitizeStoredMessages, needsApproval, DESTRUCTIVE_TOOLS, READ_TOOLS } from '../src/routes/ai.js';
 
 const FOLDER = 'application/vnd.google-apps.folder';
 
@@ -148,20 +148,41 @@ test('list_files error kalau belum ada shared folder', async () => {
 });
 
 // ---- riwayat percakapan --------------------------------------------------
-test('buildContext hanya memakai 20 pesan terakhir dan menaruh pesan baru di akhir', () => {
+test('buildChatContext memakai 8 pesan terakhir dari transcript client', () => {
   const rows = [];
   for (let i = 0; i < 30; i++) {
     rows.push({ role: i % 2 === 0 ? 'user' : 'assistant', content: `m${i}` });
   }
-  const ctx = buildContext(rows, 'pertanyaan baru');
-  expect(ctx.length).toBe(21);
-  expect(ctx[0].content).toBe('m10');
-  expect(ctx[ctx.length - 1]).toEqual({ role: 'user', content: 'pertanyaan baru' });
+  const ctx = buildChatContext(rows);
+  expect(ctx.length).toBe(8);
+  expect(ctx[0].content).toBe('m22');
+  expect(ctx[ctx.length - 1]).toEqual({ role: 'assistant', content: 'm29' });
 });
 
-test('buildContext membuang role lain dan konten kosong jadi string', () => {
-  const ctx = buildContext([{ role: 'system', content: 'abaikan' }, { role: 'tool', content: 'x' }, { role: 'assistant', content: null }], 'hai');
-  expect(ctx).toEqual([{ role: 'assistant', content: '' }, { role: 'user', content: 'hai' }]);
+test('buildChatContext membuang role lain, konten kosong, dan memotong panjang', () => {
+  const ctx = buildChatContext([
+    { role: 'system', content: 'abaikan' },
+    { role: 'tool', content: 'x' },
+    { role: 'assistant', content: '   ' },
+    { role: 'user', content: 'a'.repeat(9000) }
+  ]);
+  expect(ctx.length).toBe(1);
+  expect(ctx[0]).toEqual({ role: 'user', content: 'a'.repeat(4000) });
+});
+
+test('sanitizeStoredMessages: clientId dibersihkan, konten dipotong, baris tanpa clientId dibuang', () => {
+  const rows = sanitizeStoredMessages([
+    { clientId: 'm-ab12/cd', role: 'user', content: 'x'.repeat(9000), createdAt: 123 },
+    { clientId: '', role: 'assistant', content: 'tanpa id' },
+    { clientId: 'm-2', role: 'system', content: 'abaikan' },
+    { clientId: 'm-3', role: 'assistant', content: 'ok', createdAt: 'bukan angka' }
+  ]);
+  expect(rows.length).toBe(2);
+  expect(rows[0].clientId).toBe('m-ab12cd');
+  expect(rows[0].content.length).toBe(4000);
+  expect(rows[0].createdAt).toBe(123);
+  expect(rows[1].role).toBe('assistant');
+  expect(rows[1].createdAt).toBeGreaterThan(0);
 });
 
 // ---- konfirmasi aksi ------------------------------------------------------
