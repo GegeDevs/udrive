@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { TOOLS, TOOL_PERMISSIONS, TOOL_NAMES, runTool, buildContext } from '../src/routes/ai.js';
+import { TOOLS, TOOL_PERMISSIONS, TOOL_NAMES, runTool, buildContext, needsApproval, DESTRUCTIVE_TOOLS } from '../src/routes/ai.js';
 
 const FOLDER = 'application/vnd.google-apps.folder';
 
@@ -162,4 +162,14 @@ test('buildContext hanya memakai 20 pesan terakhir dan menaruh pesan baru di akh
 test('buildContext membuang role lain dan konten kosong jadi string', () => {
   const ctx = buildContext([{ role: 'system', content: 'abaikan' }, { role: 'tool', content: 'x' }, { role: 'assistant', content: null }], 'hai');
   expect(ctx).toEqual([{ role: 'assistant', content: '' }, { role: 'user', content: 'hai' }]);
+});
+
+// ---- konfirmasi aksi ------------------------------------------------------
+test('needsApproval: mode ask selalu konfirmasi, mode auto hanya untuk aksi destruktif', () => {
+  const safe = [{ function: { name: 'rename_file' } }];
+  const destructive = [{ function: { name: 'search_files' } }, { function: { name: 'trash_file' } }];
+  expect(needsApproval(safe, 'ask')).toBe(true);
+  expect(needsApproval(safe, 'auto')).toBe(false);
+  expect(needsApproval(destructive, 'auto')).toBe(true);
+  expect([...DESTRUCTIVE_TOOLS].every(n => TOOL_NAMES.includes(n))).toBe(true);
 });

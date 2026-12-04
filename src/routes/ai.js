@@ -14,6 +14,11 @@ const ai = new Hono();
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const MAX_STEPS = 5;
 const TOOL_RESULT_LIMIT = 4000;
+const MODEL_TIMEOUT_MS = 60000;
+const HISTORY_KEEP = 200; // baris per user, sisanya dipangkas
+const USER_MSG_PER_HOUR = 30;
+// Aksi yang tidak bisa dibatalkan dari UI tetap konfirmasi walau mode Auto.
+export const DESTRUCTIVE_TOOLS = new Set(['trash_file']);
 
 const SETTING_KEYS = ['ai_enabled', 'ai_base_url', 'ai_model', 'ai_api_key'];
 
@@ -321,6 +326,15 @@ async function loadHistory(db, userId, limit = HISTORY_LOAD) {
 async function appendMessage(db, userId, role, content) {
   await db.prepare('INSERT INTO ai_messages (user_id, role, content) VALUES (?, ?, ?)')
     .bind(userId, role, content).run();
+  await db.prepare(`DELETE FROM ai_messages WHERE user_id = ?
+    AND id <= (SELECT id FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`)
+    .bind(userId, userId, HISTORY_KEEP).run();
+}
+
+// Mode Auto menjalankan aksi langsung, kecuali yang destruktif.
+export function needsApproval(toolCalls, mode) {
+  if (mode !== 'auto') return true;
+  return toolCalls.some(tc => DESTRUCTIVE_TOOLS.has(tc.function?.name));
 }
 
 function actionSummary(items) {
@@ -337,7 +351,8 @@ async function callModel(cfg, messages) {
     res = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ model: cfg.model, messages, tools: TOOLS, tool_choice: 'auto' })
+      body: JSON.stringify({ model: cfg.model, messages, tools: TOOLS, tool_choice: 'auto' }),
+      signal: AbortSignal.timeout(MODEL_TIMEOUT_MS)
     });
   } catch (err) {
     return { error: `Tidak bisa menghubungi ${cfg.baseUrl}: ${err.message}` };
@@ -418,6 +433,14 @@ ai.post('/chat', async (c) => {
   if (!text) return c.json({ error: 'message wajib diisi' }, 400);
   const mode = body.mode === 'auto' ? 'auto' : 'ask';
 
+  // Batas per user: tiap pesan bisa memicu MAX_STEPS panggilan model.
+  const recent = await db.prepare(`SELECT COUNT(*) AS n FROM ai_messages
+    WHERE user_id = ? AND role = 'user' AND created_at >= datetime('now', '-1 hour')`)
+    .bind(user.id).first();
+  if ((recent?.n || 0) >= USER_MSG_PER_HOUR) {
+    return c.json({ error: `Batas ${USER_MSG_PER_HOUR} pesan per jam tercapai. Coba lagi nanti.` }, 429);
+  }
+
   const messages = [
     { role: 'system', content: SYSTEM_PROMPT },
     ...buildContext(await loadHistory(db, user.id), text)
@@ -438,7 +461,7 @@ ai.post('/chat', async (c) => {
       return c.json({ reply, actions: done });
     }
 
-    if (mode === 'ask') {
+    if (needsApproval(toolCalls, mode)) {
       const proposed = toProposals(toolCalls);
       const reply = message.content || '';
       const stored = [reply, `[usul aksi: ${actionSummary(proposed)}]`].filter(Boolean).join('\n');
