@@ -225,7 +225,7 @@ function renderMessages() {
     if (message.role === 'user') {
       return `<div class="ml-auto max-w-[85%] rounded-2xl rounded-br-sm bg-blue-600 text-white px-3 py-2 text-sm whitespace-pre-line break-words">${escapeHtml(message.content)}</div>`;
     }
-    return `<div class="max-w-[95%] rounded-2xl rounded-bl-sm bg-gray-100 dark:bg-gray-800 px-3 py-2 text-sm text-gray-800 dark:text-gray-100 space-y-1">${renderAiMarkdown(message.content)}${message.pendingAction ? pendingCard(message) : ''}</div>`;
+    return `<div class="max-w-[95%] min-w-0 rounded-2xl rounded-bl-sm bg-gray-100 dark:bg-gray-800 px-3 py-2 text-sm text-gray-800 dark:text-gray-100 space-y-1 [overflow-wrap:anywhere]">${renderAiMarkdown(message.content)}${message.pendingAction ? pendingCard(message) : ''}</div>`;
   }).join('');
   const empty = messages.length
     ? ''
