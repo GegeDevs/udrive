@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import { showToast } from '../components/toast.js';
 import { setTheme, getTheme } from '../theme.js';
 import { showLogoutModal } from '../components/logout-modal.js';
+import { mountAiChat } from '../components/ai-chat.js';
 import { hasPermission } from '../auth-state.js';
 import { formatDateTime, setCachedTimeSettings, loadTimeSettings } from '../time-utils.js';
 import { updateLastDeployTime } from '../update-timestamp.js';
@@ -367,7 +368,11 @@ export function renderSettingsPage() {
   for (const [id, key] of integrationFields) {
     const el = main.querySelector(`#${id}`);
     if (!el) continue;
-    const doSave = () => saveSettings({ [key]: el.value.trim() }, 'Integration settings saved');
+    // Kunci AI bisa mengaktifkan tombol chat yang tadinya disembunyikan.
+    const doSave = async () => {
+      await saveSettings({ [key]: el.value.trim() }, 'Integration settings saved');
+      if (key.startsWith('ai_')) mountAiChat();
+    };
     el.addEventListener('input', () => scheduleAutoSave(id, doSave, 1000));
     el.addEventListener('change', () => { clearTimeout(autosaveTimers[id]); doSave(); });
   }

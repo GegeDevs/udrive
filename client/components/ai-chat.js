@@ -475,8 +475,20 @@ async function loadConfig() {
 }
 
 export async function mountAiChat() {
-  if (document.getElementById('ai-chat-launcher')) return;
   if (!hasPermission('drive:view')) return;
+  // Tombol mengapung hanya ada selama endpoint AI diatur (Settings > Integrations).
+  let configured = false;
+  try {
+    configured = !!(await api('/api/ai/config')).enabled;
+  } catch {
+    configured = false;
+  }
+  if (!configured) {
+    launcher?.remove();
+    launcher = null;
+    return;
+  }
+  if (document.getElementById('ai-chat-launcher')) return;
 
   launcher = document.createElement('button');
   launcher.id = 'ai-chat-launcher';
