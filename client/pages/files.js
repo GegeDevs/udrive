@@ -75,8 +75,11 @@ async function moveIntoFolder(ids, targetFolderId) {
   const progress = showToast(`Memindahkan 0/${ids.length} item...`, 'info', 0);
   let moved = 0;
   let failed = 0;
-  try {
-    for (const id of ids) {
+  // Paralel maksimal 4 permintaan supaya banyak item tidak menunggu satu-satu.
+  const queue = [...ids];
+  const worker = async () => {
+    while (queue.length) {
+      const id = queue.shift();
       try {
         await api(`/api/files/${id}/move`, {
           method: 'POST',
@@ -89,6 +92,9 @@ async function moveIntoFolder(ids, targetFolderId) {
       }
       progress.textContent = `Memindahkan ${moved + failed}/${ids.length} item...`;
     }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker));
   } finally {
     progress.remove();
     moveInFlight = false;
