@@ -41,6 +41,8 @@ export function renderStoragePage() {
     }
   }
 
+  const COLLAPSED_ROWS = 5;
+
   function card(label, value, sub = '') {
     return `
       <div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4">
@@ -70,16 +72,16 @@ export function renderStoragePage() {
       }).join('');
 
     return `
-      <div class="relative shrink-0" style="width:160px;height:160px">
-        <svg width="160" height="160" viewBox="0 0 160 160">
+      <div class="relative shrink-0 w-44 h-44 md:w-56 md:h-56 mx-auto lg:mx-0">
+        <svg viewBox="0 0 160 160" class="w-full h-full block">
           <g transform="rotate(-90 80 80)">
             <circle cx="80" cy="80" r="${radius}" fill="none" class="stroke-gray-200 dark:stroke-gray-700" stroke-width="22"></circle>
             ${slices}
           </g>
         </svg>
         <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-          <span class="text-sm font-semibold">${formatStorage(totalUsed)}</span>
-          <span class="text-[10px] text-gray-500 dark:text-gray-400">terpakai</span>
+          <span class="text-base md:text-lg font-semibold">${formatStorage(totalUsed)}</span>
+          <span class="text-[11px] text-gray-500 dark:text-gray-400">terpakai</span>
         </div>
       </div>
     `;
@@ -87,6 +89,7 @@ export function renderStoragePage() {
 
   function render(totals, accounts) {
     const percent = totals.storage_limit > 0 ? (totals.storage_used / totals.storage_limit) * 100 : 0;
+    const sorted = [...accounts].sort((a, b) => (b.storage_used || 0) - (a.storage_used || 0));
 
     body.innerHTML = `
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -99,26 +102,45 @@ export function renderStoragePage() {
       <h3 class="text-sm font-medium text-gray-600 dark:text-gray-400 mt-6 mb-2">Pemakaian per akun</h3>
       ${accounts.length === 0
         ? '<div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 text-sm text-gray-500 dark:text-gray-400">Belum ada akun Drive.</div>'
-        : `<div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 flex flex-col md:flex-row md:items-center gap-5">
-            ${pieChart(accounts, totals.storage_used)}
-            <div class="flex-1 w-full grid grid-cols-1 lg:grid-cols-2 gap-x-6">
-              ${accounts.map(acc => {
-                const share = totals.storage_used > 0 ? ((acc.storage_used || 0) / totals.storage_used) * 100 : 0;
-                return `
-                  <div class="flex items-center gap-2 py-1 min-w-0">
-                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${acc.card_color || '#9CA3AF'}"></span>
-                    <span class="text-xs truncate">${escapeHtml(acc.display_name || acc.email)}</span>
-                    ${acc.is_primary ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200 shrink-0">Primary</span>' : ''}
-                    <span class="text-[11px] text-gray-500 dark:text-gray-400 ml-auto shrink-0 tabular-nums">${formatStorage(acc.storage_used || 0)} · ${share.toFixed(1)}%</span>
-                  </div>
-                `;
-              }).join('')}
+        : `<div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 flex flex-col lg:flex-row lg:items-center gap-6">
+            ${pieChart(sorted, totals.storage_used)}
+            <div class="flex-1 w-full min-w-0">
+              <div class="grid grid-cols-1 xl:grid-cols-2 gap-x-6">
+                ${sorted.map((acc, i) => {
+                  const share = totals.storage_used > 0 ? ((acc.storage_used || 0) / totals.storage_used) * 100 : 0;
+                  return `
+                    <div class="flex items-center gap-2 py-1 min-w-0 ${i >= COLLAPSED_ROWS ? 'acct-extra hidden' : ''}">
+                      <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${acc.card_color || '#9CA3AF'}"></span>
+                      <span class="text-xs truncate">${escapeHtml(acc.display_name || acc.email)}</span>
+                      ${acc.is_primary ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200 shrink-0">Primary</span>' : ''}
+                      <span class="text-[11px] text-gray-500 dark:text-gray-400 ml-auto shrink-0 tabular-nums">${formatStorage(acc.storage_used || 0)} · ${share.toFixed(1)}%</span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              ${sorted.length > COLLAPSED_ROWS ? `
+                <button id="acct-toggle" class="btn-secondary text-xs mt-3">
+                  <span class="material-icons-outlined" style="font-size:18px">expand_more</span>
+                  <span>Tampilkan semua (${sorted.length})</span>
+                </button>` : ''}
             </div>
           </div>`}
 
       <h3 class="text-sm font-medium text-gray-600 dark:text-gray-400 mt-6 mb-2">10 ekstensi terbanyak</h3>
       <div id="storage-ext" class="rounded-xl border border-gray-200 dark:border-gray-700 p-4"></div>
     `;
+
+    // Expand/collapse daftar akun (default: 5 teratas saja).
+    const toggle = body.querySelector('#acct-toggle');
+    if (toggle) {
+      toggle.onclick = () => {
+        const expanded = toggle.dataset.expanded === '1';
+        toggle.dataset.expanded = expanded ? '0' : '1';
+        body.querySelectorAll('.acct-extra').forEach(el => el.classList.toggle('hidden', expanded));
+        toggle.querySelector('.material-icons-outlined').textContent = expanded ? 'expand_more' : 'expand_less';
+        toggle.querySelector('span:last-child').textContent = expanded ? `Tampilkan semua (${sorted.length})` : 'Ringkas';
+      };
+    }
   }
 
   function renderExtensions(state) {
