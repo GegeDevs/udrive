@@ -15,7 +15,7 @@ export function renderStoragePage() {
     <div class="p-3 md:p-6">
       <div class="sticky top-0 z-10 bg-white dark:bg-gray-900 pb-4">
         <h2 class="text-xl md:text-2xl font-semibold">Storage</h2>
-        <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">Statistik My Drive — kuota, pemakaian, dan jumlah file per akun.</p>
+        <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">Statistik isi Shared Folder — pemakaian dan jumlah file per akun. Kuota tetap kapasitas akun.</p>
       </div>
       <div id="storage-body">
         <div class="flex items-center justify-center h-48 text-gray-500 dark:text-gray-400">
@@ -30,6 +30,7 @@ export function renderStoragePage() {
   // Data akun terakhir dari /stats, dipakai saat menggabungkan pemakaian hasil
   // pindai (per akun) dengan nama dan warna kartunya.
   let lastAccounts = [];
+  let lastTotals = null;
 
   async function load() {
     try {
@@ -94,13 +95,14 @@ export function renderStoragePage() {
   function render(totals, accounts) {
     const percent = totals.storage_limit > 0 ? (totals.storage_used / totals.storage_limit) * 100 : 0;
     lastAccounts = accounts;
+    lastTotals = totals;
 
     body.innerHTML = `
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
         ${card('Total kuota', formatStorage(totals.storage_limit), `${totals.accounts} akun`)}
-        ${card('Terpakai', formatStorage(totals.storage_used), `${percent.toFixed(1)}% dari kuota`)}
-        ${card('Tersedia', formatStorage(totals.storage_free))}
-        ${card('Jumlah file', totals.file_count, `${totals.indexed_files} terindeks`)}
+        <div id="card-used">${card('Terpakai', '—', 'di Shared Folder')}</div>
+        ${card('Tersedia', formatStorage(totals.storage_free), 'sisa kuota akun')}
+        <div id="card-files">${card('Jumlah file', '—', 'di Shared Folder')}</div>
       </div>
 
       <h3 class="text-sm font-medium text-gray-600 dark:text-gray-400 mt-6 mb-2">Pemakaian per akun <span class="text-xs font-normal">(isi Shared Folder)</span></h3>
@@ -120,6 +122,14 @@ export function renderStoragePage() {
   function renderUsage(state) {
     const box = body.querySelector('#storage-usage');
     if (!box) return;
+
+    // Angka kartu selalu dari hasil pindai; saat belum ada, tampil "—".
+    if (!state || !state.scanned_at || state.scanning || state.error) {
+      const u = body.querySelector('#card-used');
+      if (u) u.innerHTML = card('Terpakai', '—', 'di Shared Folder');
+      const f = body.querySelector('#card-files');
+      if (f) f.innerHTML = card('Jumlah file', '—', 'di Shared Folder');
+    }
 
     if (!state || !state.scanned_at) {
       box.innerHTML = `
@@ -155,6 +165,14 @@ export function renderStoragePage() {
     if (unknown > 0) rows.push({ id: null, label: 'Lainnya (tanpa akun)', card_color: '#9CA3AF', used: unknown });
     rows.sort((a, b) => b.used - a.used);
     const totalUsed = rows.reduce((sum, r) => sum + r.used, 0);
+
+    // Kartu atas ikut folder bersama: kuota tetap kapasitas akun, terpakai dan
+    // jumlah file hanya yang ada di dalamnya.
+    const limit = lastTotals?.storage_limit || 0;
+    const usedCard = body.querySelector('#card-used');
+    if (usedCard) usedCard.innerHTML = card('Terpakai', formatStorage(totalUsed), `${limit > 0 ? ((totalUsed / limit) * 100).toFixed(1) : '0.0'}% dari kuota`);
+    const filesCard = body.querySelector('#card-files');
+    if (filesCard) filesCard.innerHTML = card('Jumlah file', state.files, `${state.folders} folder`);
 
     if (rows.length === 0) {
       box.innerHTML = '<div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 text-sm text-gray-500 dark:text-gray-400">Shared Folder masih kosong.</div>';
@@ -260,7 +278,10 @@ export function renderStoragePage() {
   async function loadExtensions() {
     try {
       const res = await api('/api/storage/extensions');
-      renderExtensions(res.scanned_at ? res : null);
+      // Storage hanya melaporkan isi Shared Folder, jadi angka butuh pindai.
+      // Cache 10 menit di server: pindai otomatis hanya saat cache kosong.
+      if (!res.scanned_at) return scan();
+      renderExtensions(res);
     } catch (err) {
       renderExtensions({ error: err.message });
     }
