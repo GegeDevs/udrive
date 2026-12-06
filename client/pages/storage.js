@@ -99,9 +99,9 @@ export function renderStoragePage() {
 
     body.innerHTML = `
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-        ${card('Total kuota', formatStorage(totals.storage_limit), `${totals.accounts} akun`)}
+        <div id="card-quota">${card('Total kuota', '—', `${totals.accounts} akun`)}</div>
         <div id="card-used">${card('Terpakai', '—', 'di Shared Folder')}</div>
-        ${card('Tersedia', formatStorage(totals.storage_free), 'sisa kuota akun')}
+        <div id="card-free">${card('Tersedia', '—', 'sisa kuota')}</div>
         <div id="card-files">${card('Jumlah file', '—', 'di Shared Folder')}</div>
       </div>
 
@@ -124,11 +124,15 @@ export function renderStoragePage() {
     if (!box) return;
 
     // Angka kartu selalu dari hasil pindai; saat belum ada, tampil "—".
+    const setCard = (id, label, value, sub) => {
+      const el = body.querySelector('#' + id);
+      if (el) el.innerHTML = card(label, value, sub);
+    };
     if (!state || !state.scanned_at || state.scanning || state.error) {
-      const u = body.querySelector('#card-used');
-      if (u) u.innerHTML = card('Terpakai', '—', 'di Shared Folder');
-      const f = body.querySelector('#card-files');
-      if (f) f.innerHTML = card('Jumlah file', '—', 'di Shared Folder');
+      setCard('card-quota', 'Total kuota', '—', `${lastTotals?.accounts || 0} akun`);
+      setCard('card-used', 'Terpakai', '—', 'di Shared Folder');
+      setCard('card-free', 'Tersedia', '—', 'sisa kuota');
+      setCard('card-files', 'Jumlah file', '—', 'di Shared Folder');
     }
 
     if (!state || !state.scanned_at) {
@@ -166,13 +170,17 @@ export function renderStoragePage() {
     rows.sort((a, b) => b.used - a.used);
     const totalUsed = rows.reduce((sum, r) => sum + r.used, 0);
 
-    // Kartu atas ikut folder bersama: kuota tetap kapasitas akun, terpakai dan
-    // jumlah file hanya yang ada di dalamnya.
-    const limit = lastTotals?.storage_limit || 0;
-    const usedCard = body.querySelector('#card-used');
-    if (usedCard) usedCard.innerHTML = card('Terpakai', formatStorage(totalUsed), `${limit > 0 ? ((totalUsed / limit) * 100).toFixed(1) : '0.0'}% dari kuota`);
-    const filesCard = body.querySelector('#card-files');
-    if (filesCard) filesCard.innerHTML = card('Jumlah file', state.files, `${state.folders} folder`);
+    // Kuota = kapasitas akun dikurangi pemakaian di luar folder bersama, jadi
+    // sisa ruang yang benar-benar bisa dipakai folder bersama. Terpakai = isi
+    // folder bersama, Tersedia = kuota - terpakai.
+    const capacity = lastTotals?.storage_limit || 0;
+    const outside = Math.max((lastTotals?.storage_used || 0) - totalUsed, 0);
+    const quota = Math.max(capacity - outside, 0);
+    const free = Math.max(quota - totalUsed, 0);
+    setCard('card-quota', 'Total kuota', formatStorage(quota), `${lastTotals?.accounts || 0} akun`);
+    setCard('card-used', 'Terpakai', formatStorage(totalUsed), `${quota > 0 ? ((totalUsed / quota) * 100).toFixed(1) : '0.0'}% dari kuota`);
+    setCard('card-free', 'Tersedia', formatStorage(free), 'sisa kuota');
+    setCard('card-files', 'Jumlah file', state.files, `${state.folders} folder`);
 
     if (rows.length === 0) {
       box.innerHTML = '<div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 text-sm text-gray-500 dark:text-gray-400">Shared Folder masih kosong.</div>';
