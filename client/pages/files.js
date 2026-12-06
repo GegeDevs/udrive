@@ -326,8 +326,8 @@ function openPreview(fileId, name, mimeType, startInEdit = false) {
 
     area.readOnly = true;
 
-    // Teks bisa diedit di tempat: jangan pakai cache 5 menit milik pratinjau media.
-    fetch(withScope(`/api/files/${fileId}/preview?t=${Date.now()}`))
+    // Isi lama tak akan terpakai: server membandingkan ETag (md5) dengan Drive.
+    fetch(withScope(`/api/files/${fileId}/preview`))
       .then(res => {
         if (!res.ok) throw new Error('Failed to load file');
         return res.text();

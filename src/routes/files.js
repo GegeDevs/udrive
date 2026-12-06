@@ -609,16 +609,19 @@ files.get('/:fileId/preview', async (c) => {
   const accountId = await opAccountId(c, db, user, fileId);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
+  // Sidik jari file dari Drive (md5, cadangan modifiedTime/size) jadi ETag:
+  // isi cache browser hanya dipakai bila masih sama dengan file di Drive.
+  const meta = await drive.getFileMeta(c.env, db, accountId, fileId);
+  const etag = `"${fileId}-${meta.md5Checksum || meta.modifiedTime || meta.size || ''}"`;
+  const cacheHeaders = { 'Cache-Control': 'private, no-cache', ETag: etag };
+  if (c.req.header('If-None-Match') === etag) {
+    return new Response(null, { status: 304, headers: cacheHeaders });
+  }
+
   const rangeHeader = c.req.header('Range');
-  // Cache di browser: buka-tutup pratinjau file yang sama tak perlu unduh ulang.
-  // ETag ikut modifiedTime supaya perubahaan isi tetap terdeteksi setelah TTL.
-  const cacheHeaders = (metadata) => ({
-    'Cache-Control': 'private, max-age=300',
-    ETag: `"${fileId}-${metadata.modifiedTime || metadata.size || ''}"`
-  });
 
   if (rangeHeader) {
-    const { metadata, body } = await drive.downloadFileRange(c.env, db, accountId, fileId, rangeHeader);
+    const { metadata, body } = await drive.downloadFileRange(c.env, db, accountId, fileId, rangeHeader, meta);
     const totalSize = parseInt(metadata.size);
     const parts = rangeHeader.replace(/bytes=/, '').split('-');
     const start = parseInt(parts[0]);
@@ -633,23 +636,19 @@ files.get('/:fileId/preview', async (c) => {
         'Accept-Ranges': 'bytes',
         'Content-Length': String(chunkSize),
         'Content-Disposition': `inline; filename="${encodeURIComponent(metadata.name)}"`,
-        ...cacheHeaders(metadata)
+        ...cacheHeaders
       }
     });
   }
 
-  const { metadata, body } = await drive.downloadFile(c.env, db, accountId, fileId);
-  const etag = `"${fileId}-${metadata.modifiedTime || metadata.size || ''}"`;
-  if (c.req.header('If-None-Match') === etag) {
-    return new Response(null, { status: 304, headers: cacheHeaders(metadata) });
-  }
+  const { metadata, body } = await drive.downloadFile(c.env, db, accountId, fileId, meta);
   return new Response(body, {
     headers: {
       'Content-Type': metadata.mimeType || 'application/octet-stream',
       'Content-Disposition': `inline; filename="${encodeURIComponent(metadata.name)}"`,
       'Accept-Ranges': 'bytes',
       ...(metadata.size ? { 'Content-Length': metadata.size } : {}),
-      ...cacheHeaders(metadata)
+      ...cacheHeaders
     }
   });
 });

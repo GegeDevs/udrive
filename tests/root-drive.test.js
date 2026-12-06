@@ -106,6 +106,7 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
   const realFetch = globalThis.fetch;
   const calls = [];
   let uploaded = null;
+  let md5 = 'm1';
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url);
     const auth = opts.headers?.Authorization || null;
@@ -113,6 +114,10 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
     if (u.includes('/upload/drive/v3/files')) {
       uploaded = { auth, body: opts.body };
       return { ok: true, json: async () => ({ id: 'NEW1', name: 'baru.txt', mimeType: 'text/plain' }) };
+    }
+    // Permintaan metadata file (dipakai cek sidik jari pratinjau).
+    if (/files\/[^/?]+\?fields=/.test(u)) {
+      return { ok: true, json: async () => ({ name: 'b1.txt', mimeType: 'text/plain', size: '12', md5Checksum: md5 }) };
     }
     const parent = decodeURIComponent(u).match(/'([^']+)' in parents/)?.[1];
     return { ok: true, json: async () => ({ files: tree[parent] || [] }) };
@@ -151,12 +156,17 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
     expect(r.status).toBe(200);
     expect(calls.at(-1).auth).toBe('Bearer tok-b');
 
-    // Pratinjau boleh di-cache browser dan membalas 304 saat masih segar.
-    expect(r.headers.get('cache-control')).toBe('private, max-age=300');
+    // Cache browser dipakai hanya bila md5 file di Drive masih sama (304);
+    // md5 berubah → unduh ulang (200).
+    expect(r.headers.get('cache-control')).toBe('private, no-cache');
     const etag = r.headers.get('etag');
-    expect(etag).toBeTruthy();
+    expect(etag).toBe('"B1-m1"');
     r = await req('GET', `/api/files/B1/preview?accountId=${accB}`, { cookie: cRoot, headers: { 'If-None-Match': etag } });
     expect(r.status).toBe(304);
+    md5 = 'm2';
+    r = await req('GET', `/api/files/B1/preview?accountId=${accB}`, { cookie: cRoot, headers: { 'If-None-Match': etag } });
+    expect(r.status).toBe(200);
+    expect(r.headers.get('etag')).toBe('"B1-m2"');
 
     // Unggahan Root Drive mendarat di akun yang dipilih, tanpa cek share folder.
     const form = new FormData();

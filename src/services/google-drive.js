@@ -90,29 +90,34 @@ export async function updateFileContent(env, db, accountId, fileId, fileBuffer, 
   return res.json();
 }
 
-export async function downloadFile(env, db, accountId, fileId) {
+// Metadata ringan (termasuk md5Checksum) untuk memeriksa sidik jari file
+// sebelum memutuskan unduh ulang.
+export async function getFileMeta(env, db, accountId, fileId) {
   const headers = await getAuthHeaders(env, db, accountId);
-  const metaRes = await fetch(`${DRIVE_API}/files/${fileId}?fields=name,mimeType,size,modifiedTime`, { headers });
-  if (!metaRes.ok) throw new Error('File metadata fetch failed');
-  const metadata = await metaRes.json();
+  const res = await fetch(`${DRIVE_API}/files/${fileId}?fields=name,mimeType,size,modifiedTime,md5Checksum`, { headers });
+  if (!res.ok) throw new Error('File metadata fetch failed');
+  return res.json();
+}
+
+export async function downloadFile(env, db, accountId, fileId, metadata = null) {
+  const headers = await getAuthHeaders(env, db, accountId);
+  const meta = metadata || await getFileMeta(env, db, accountId, fileId);
 
   const streamRes = await fetch(`${DRIVE_API}/files/${fileId}?alt=media`, { headers });
   if (!streamRes.ok) throw new Error('File download failed');
 
-  return { metadata, body: streamRes.body, headers: streamRes.headers };
+  return { metadata: meta, body: streamRes.body, headers: streamRes.headers };
 }
 
-export async function downloadFileRange(env, db, accountId, fileId, rangeHeader) {
+export async function downloadFileRange(env, db, accountId, fileId, rangeHeader, metadata = null) {
   const headers = await getAuthHeaders(env, db, accountId);
-  const metaRes = await fetch(`${DRIVE_API}/files/${fileId}?fields=name,mimeType,size,modifiedTime`, { headers });
-  if (!metaRes.ok) throw new Error('File metadata fetch failed');
-  const metadata = await metaRes.json();
+  const meta = metadata || await getFileMeta(env, db, accountId, fileId);
 
   const streamRes = await fetch(`${DRIVE_API}/files/${fileId}?alt=media`, {
     headers: { ...headers, Range: rangeHeader }
   });
 
-  return { metadata, body: streamRes.body, status: streamRes.status, headers: streamRes.headers };
+  return { metadata: meta, body: streamRes.body, status: streamRes.status, headers: streamRes.headers };
 }
 
 export async function createFolder(env, db, accountId, parentId, name) {
