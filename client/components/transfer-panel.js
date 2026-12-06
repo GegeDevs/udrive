@@ -1,3 +1,5 @@
+import { withScope } from '../drive-scope.js';
+
 let uploadQueue = [];
 let downloadQueue = [];
 let transferQueue = [];
@@ -79,7 +81,7 @@ export function addTransferOwnership(fileId, fileName, targetAccountId) {
 
 async function startTransferOwnership(item) {
   try {
-    const res = await fetch(`/api/files/${item.fileId}/transfer-owner`, {
+    const res = await fetch(withScope(`/api/files/${item.fileId}/transfer-owner`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ targetAccountId: item.targetAccountId })
@@ -100,7 +102,7 @@ async function startTransferOwnership(item) {
 
 // Download browser
 export async function downloadViaBrowser(fileId, fileName) {
-  const res = await fetch(`/api/files/${fileId}/download-token`, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+  const res = await fetch(withScope(`/api/files/${fileId}/download-token`), { method: 'POST', headers: { 'Content-Type': 'application/json' } });
   if (!res.ok) throw new Error('Failed to generate download link');
   const { token } = await res.json();
   const a = document.createElement('a');
@@ -187,7 +189,7 @@ function uploadWithProgress(item) {
 
     xhr.addEventListener('error', () => reject(new Error('Network error')));
     xhr.addEventListener('abort', () => reject(new Error('Cancelled')));
-    xhr.open('POST', '/api/files/upload');
+    xhr.open('POST', withScope('/api/files/upload'));
     xhr.send(formData);
   });
 }
@@ -202,7 +204,7 @@ async function startDownload(item, startByte = 0) {
     const headers = {};
     if (startByte > 0) headers['Range'] = `bytes=${startByte}-`;
 
-    const res = await fetch(`/api/files/${item.fileId}/download`, { signal: controller.signal, headers });
+    const res = await fetch(withScope(`/api/files/${item.fileId}/download`), { signal: controller.signal, headers });
     if (!res.ok && res.status !== 206) throw new Error('Download failed');
 
     const total = parseInt(res.headers.get('content-length') || '0') + startByte;

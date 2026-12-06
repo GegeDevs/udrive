@@ -7,6 +7,7 @@ import { uploadDroppedEntries } from '../components/drop-upload.js';
 import { addToUploadQueue, onUploadComplete, downloadBackground, downloadViaBrowser, addTransferOwnership } from '../components/transfer-panel.js';
 import { renderSidebar } from '../components/sidebar.js';
 import { hasPermission } from '../auth-state.js';
+import { setDriveScope } from '../drive-scope.js';
 import { formatDateTime } from '../time-utils.js';
 import { escapeHtml, isTextType, isPreviewable, beautyKind, highlightCode, renderCsv, prettyJson, highlightJson, renderMarkdown } from '../lib/beautify.js';
 
@@ -97,13 +98,35 @@ async function pasteFiles() {
   renderSidebar();
 }
 
+// Mode Root Drive (#/root-drive): kelola isi satu akun di luar Shared Folder.
+function rootDriveMode() {
+  return window.location.hash.startsWith('#/root-drive');
+}
+
+function rootDriveAccountId() {
+  return getQueryParams().get('accountId');
+}
+
+// Alamat hash untuk folder tertentu, mengikuti mode halaman.
+function hashFor(folderId) {
+  if (rootDriveMode()) {
+    const acc = rootDriveAccountId() ? `accountId=${rootDriveAccountId()}` : '';
+    return `#/root-drive?${acc}${folderId ? `&folderId=${folderId}` : ''}`;
+  }
+  return folderId ? `#/?folderId=${folderId}` : '#/';
+}
+
+function stackKey() {
+  return rootDriveMode() ? 'udrive-root-stack' : 'udrive-folder-stack';
+}
+
 function saveFolderStack() {
-  sessionStorage.setItem('udrive-folder-stack', JSON.stringify(folderStack));
+  sessionStorage.setItem(stackKey(), JSON.stringify(folderStack));
 }
 
 function loadFolderStack() {
   try {
-    return JSON.parse(sessionStorage.getItem('udrive-folder-stack')) || [];
+    return JSON.parse(sessionStorage.getItem(stackKey())) || [];
   } catch {
     return [];
   }
@@ -494,11 +517,7 @@ function updateSelectionUI() {
 
 // Go one level up: previous folder in the stack, or the drive root.
 function goUpFolder() {
-  if (folderStack.length > 1) {
-    window.location.hash = `/?folderId=${folderStack[folderStack.length - 2].id}`;
-  } else {
-    window.location.hash = '/';
-  }
+  window.location.hash = hashFor(folderStack.length > 1 ? folderStack[folderStack.length - 2].id : null);
 }
 
 // Opening a folder from search results must rebuild the breadcrumb from the
@@ -511,12 +530,15 @@ function navigateToFolder(id, name) {
     folderStack.push({ id, name });
   }
   saveFolderStack();
-  window.location.hash = `/?folderId=${id}`;
+  window.location.hash = hashFor(id);
 }
 
 async function loadFiles(folderId) {
   const main = document.getElementById('main-content');
-  const params = folderId ? `?folderId=${folderId}` : '';
+  // accountId ditambahkan otomatis oleh withScope() di api.js.
+  const params = rootDriveMode()
+    ? `?root=1${folderId ? `&folderId=${folderId}` : ''}`
+    : (folderId ? `?folderId=${folderId}` : '');
 
   try {
     folderFiles = await api(`/api/files${params}`);
@@ -1265,9 +1287,13 @@ async function showFileInfo(fileId) {
 export function renderFilesPage() {
   const main = document.getElementById('main-content');
   const params = getQueryParams();
-  const folderId = params.get('folderId');
+  const hashFolderId = params.get('folderId');
+  // Akar Root Drive tak punya folderId di URL: pakai alias 'root' sebagai parent.
+  const folderId = hashFolderId || (rootDriveMode() ? 'root' : null);
+  const pageTitle = rootDriveMode() ? 'Root Drive' : 'My Drive';
+  setDriveScope(rootDriveMode() ? rootDriveAccountId() : null);
 
-  if (!folderId) {
+  if (!hashFolderId) {
     folderStack = [];
     saveFolderStack();
   } else {
@@ -1276,7 +1302,7 @@ export function renderFilesPage() {
       folderStack = loadFolderStack();
     }
     // Trim stack if navigating back via breadcrumb
-    const idx = folderStack.findIndex(f => f.id === folderId);
+    const idx = folderStack.findIndex(f => f.id === hashFolderId);
     if (idx !== -1) {
       folderStack = folderStack.slice(0, idx + 1);
       saveFolderStack();
@@ -1289,13 +1315,17 @@ export function renderFilesPage() {
         <div class="sticky top-0 z-10 bg-white dark:bg-gray-900 px-3 md:px-6 pt-3 md:pt-4 pb-2">
           <div class="flex items-center gap-2 md:gap-4">
             <div class="min-w-0 flex-1 overflow-hidden">
-              ${renderBreadcrumb(folderStack)}
+              ${renderBreadcrumb(folderStack, { label: pageTitle, href: hashFor(null) })}
             </div>
+            ${rootDriveMode() ? `
+            <select id="acct-select" title="Akun Drive"
+              class="shrink-0 max-w-40 sm:max-w-56 py-2 px-3 text-sm rounded-full bg-gray-100 dark:bg-gray-800 border border-transparent focus:outline-none focus:bg-white dark:focus:bg-gray-900 focus:border-blue-500"></select>` : `
             <div class="relative shrink-0">
               <span class="material-icons-outlined absolute left-3 top-1/2 -translate-y-1/2 text-lg text-gray-400 pointer-events-none">search</span>
               <input id="file-search" type="search" placeholder="Search in My Drive"
                 class="w-40 sm:w-56 lg:w-72 pl-10 pr-4 py-2 text-sm rounded-full bg-gray-100 dark:bg-gray-800 border border-transparent focus:outline-none focus:bg-white dark:focus:bg-gray-900 focus:border-blue-500">
             </div>
+            </div>`}
             <div class="flex items-center border border-gray-300 dark:border-gray-600 rounded-full overflow-hidden shrink-0">
               <button id="btn-view-list" class="btn-chip ${viewMode === 'list' ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-500 text-blue-600 dark:text-blue-400' : 'hover:bg-gray-50 dark:hover:bg-gray-800'}" title="List view">
                 <span class="material-icons-outlined text-base md:text-lg">view_list</span>
@@ -1362,6 +1392,26 @@ export function renderFilesPage() {
       <aside id="file-info-panel" class="hidden w-full md:w-72 border-l-0 md:border-l border-gray-200 dark:border-gray-700 overflow-auto shrink-0"></aside>
     </div>
   `;
+
+  if (rootDriveMode()) {
+    // Selector akun: memilih akun yang isinya dikelola (tanpa Shared Folder).
+    api('/api/accounts').then(accounts => {
+      const sel = main.querySelector('#acct-select');
+      if (!sel) return;
+      sel.innerHTML = accounts
+        .map(a => `<option value="${a.id}" ${String(a.id) === rootDriveAccountId() ? 'selected' : ''}>${escapeHtml(a.display_name || a.email)}</option>`)
+        .join('');
+      sel.onchange = () => { window.location.hash = `#/root-drive?accountId=${sel.value}`; };
+      if (!rootDriveAccountId() && accounts[0]) {
+        // Belum ada akun di URL: pin akun pertama (primary) supaya URL, daftar,
+        // dan cakupan operasi menunjuk akun yang sama.
+        window.location.hash = `#/root-drive?accountId=${accounts[0].id}`;
+      }
+    }).catch(err => {
+      const container = main.querySelector('.file-list-container');
+      if (container) container.innerHTML = `<p class="text-red-500 text-sm p-4">${escapeHtml(err.message)}</p>`;
+    });
+  }
 
   main.querySelector('#btn-view-list').addEventListener('click', () => {
     viewMode = 'list';

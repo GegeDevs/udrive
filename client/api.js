@@ -1,7 +1,9 @@
+import { withScope } from './drive-scope.js';
+
 const BASE = '';
 
 export async function api(path, options = {}) {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${BASE}${withScope(path)}`, {
     headers: { 'Content-Type': 'application/json', ...options.headers },
     ...options
   });
@@ -26,7 +28,7 @@ export async function uploadFile(file, folderId) {
   formData.append('file', file);
   if (folderId) formData.append('folderId', folderId);
 
-  const res = await fetch(`${BASE}/api/files/upload`, {
+  const res = await fetch(`${BASE}${withScope('/api/files/upload')}`, {
     method: 'POST',
     body: formData
   });

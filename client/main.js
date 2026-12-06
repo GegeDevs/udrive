@@ -124,6 +124,11 @@ async function initApp() {
       if (!hasPageAccess('storage')) { navigate('/'); return; }
       renderStoragePage();
     });
+    registerRoute('/root-drive', () => {
+      // Selector akun memakai daftar akun, jadi butuh akses halaman Accounts.
+      if (!hasPageAccess('drive') || !hasPageAccess('accounts')) { navigate('/'); return; }
+      renderFilesPage();
+    });
     registerRoute('/api-access', () => {
       if (!hasPermission('admin:manage_api') || !canUseFeature('api-access')) { navigate('/'); return; }
       renderApiAccessPage();

@@ -28,6 +28,7 @@ export function updateSidebarContent(sidebar, totalUsed, totalLimit, collapsed) 
 
   const navItems = [];
   if (hasPageAccess('drive')) navItems.push({ path: '/', icon: 'folder', label: 'My Drive' });
+  if (hasPageAccess('drive') && hasPageAccess('accounts')) navItems.push({ path: '/root-drive', icon: 'folder_open', label: 'Root Drive' });
   navItems.push({ path: '/transfer', icon: 'swap_vert', label: 'Transfers' });
   navItems.push({ path: '/progress', icon: 'pending_actions', label: 'Progress' });
   if (hasPageAccess('trash')) navItems.push({ path: '/trash', icon: 'delete', label: 'Trash' });

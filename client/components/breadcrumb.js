@@ -1,12 +1,12 @@
-export function renderBreadcrumb(folderStack) {
+export function renderBreadcrumb(folderStack, root = { label: 'My Drive', href: '#/' }) {
   if (!folderStack || folderStack.length === 0) {
     return `<div class="flex items-center gap-1 text-sm text-gray-600 dark:text-gray-400">
-      <span class="font-medium text-gray-900 dark:text-gray-100">My Drive</span>
+      <span class="font-medium text-gray-900 dark:text-gray-100">${escapeHtml(root.label)}</span>
     </div>`;
   }
 
   let html = `<div class="flex items-center gap-1 text-sm text-gray-600 dark:text-gray-400 flex-wrap">`;
-  html += `<a href="#/" class="hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer">My Drive</a>`;
+  html += `<a href="${root.href}" class="hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer">${escapeHtml(root.label)}</a>`;
 
   for (let i = 0; i < folderStack.length; i++) {
     const folder = folderStack[i];
