@@ -545,6 +545,12 @@ function updateSelectionUI() {
   }
 }
 
+// Folder induk tersedia? Stack kosong tapi URL menyebut folder = deep link,
+// jadi ".." tetap ditawarkan dan kembali ke akar.
+function hasParentFolder() {
+  return !searchActive && (folderStack.length > 0 || !!getQueryParams().get('folderId'));
+}
+
 // Go one level up: previous folder in the stack, or the drive root.
 function goUpFolder() {
   window.location.hash = hashFor(folderStack.length > 1 ? folderStack[folderStack.length - 2].id : null);
@@ -597,7 +603,8 @@ function renderFileList(main, folderId) {
   const countEl = document.getElementById('file-count');
   if (countEl) countEl.textContent = `${currentFiles.length} ${currentFiles.length === 1 ? 'item' : 'items'}`;
 
-  if (currentFiles.length === 0) {
+  // Folder kosong tetap punya baris ".." supaya bisa keluar.
+  if (currentFiles.length === 0 && !hasParentFolder()) {
     container.innerHTML = `
       <div class="flex flex-col items-center justify-center h-full text-gray-500 dark:text-gray-400">
         <span class="material-icons-outlined text-5xl mb-3">${searchActive ? 'search_off' : 'folder_open'}</span>
@@ -636,6 +643,19 @@ function renderListView(container) {
           </tr>
         </thead>
       <tbody>
+        ${hasParentFolder() ? `
+        <tr class="file-up group border-b border-gray-100 dark:border-gray-800 cursor-pointer select-none hover:bg-gray-50 dark:hover:bg-gray-800/50" title="Back to previous folder">
+          <td class="py-2 pl-4"></td>
+          <td class="py-2">
+            <div class="flex items-center gap-3 text-gray-500 dark:text-gray-400">
+              <span class="material-icons-outlined text-2xl shrink-0">arrow_upward</span>
+              <div class="min-w-0"><p class="text-sm font-medium truncate">..</p></div>
+            </div>
+          </td>
+          <td class="py-2 text-sm text-gray-400 dark:text-gray-500 hidden md:table-cell">—</td>
+          <td class="py-2 text-sm text-gray-400 dark:text-gray-500 hidden sm:table-cell">—</td>
+          <td class="py-2 pr-4"></td>
+        </tr>` : ''}
         ${currentFiles.map(file => {
           const targetId = file.shortcutDetails?.targetId || '';
           const targetMime = file.shortcutDetails?.targetMimeType || '';
@@ -675,6 +695,16 @@ function renderListView(container) {
 function renderGridView(container) {
   container.innerHTML = `
     <div class="grid relative grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 md:gap-3">
+      ${hasParentFolder() ? `
+        <div class="file-up group relative flex flex-col overflow-hidden rounded-xl border border-dashed border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 hover:border-blue-300 dark:hover:border-blue-700 transition-all cursor-pointer select-none" title="Back to previous folder">
+          <div class="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-gray-50 dark:bg-gray-800/60">
+            <span class="material-icons-outlined text-5xl text-gray-400 dark:text-gray-500">arrow_upward</span>
+          </div>
+          <div class="min-w-0 px-2.5 py-2">
+            <p class="text-xs font-medium leading-snug">..</p>
+            <p class="text-[11px] text-gray-400 dark:text-gray-500 mt-1 truncate">Back</p>
+          </div>
+        </div>` : ''}
       ${currentFiles.map(file => {
         const isImage = file.mimeType?.startsWith('image/');
         const targetId = file.shortcutDetails?.targetId || '';
@@ -817,6 +847,8 @@ let selectionMode = false;
 
 function bindFileEvents(container) {
   const fileItems = container.querySelectorAll('.file-item');
+
+  container.querySelector('.file-up')?.addEventListener('click', goUpFolder);
 
   fileItems.forEach((row, index) => {
     let longPressTimer = null;
