@@ -9,6 +9,7 @@ import { renderSidebar } from '../components/sidebar.js';
 import { hasPermission } from '../auth-state.js';
 import { setDriveScope, withScope } from '../drive-scope.js';
 import { formatDateTime } from '../time-utils.js';
+import { formatStorage } from '../components/storage-bar.js';
 import { escapeHtml, isTextType, isPreviewable, beautyKind, highlightCode, renderCsv, prettyJson, highlightJson, renderMarkdown } from '../lib/beautify.js';
 
 let folderStack = [];
@@ -1469,8 +1470,15 @@ export function renderFilesPage() {
               ${renderBreadcrumb(folderStack, { label: pageTitle, href: hashFor(null) })}
             </div>
             ${rootDriveMode() ? `
-            <select id="acct-select" title="Akun Drive"
-              class="shrink-0 max-w-40 sm:max-w-56 py-2 px-3 text-sm rounded-full bg-gray-100 dark:bg-gray-800 border border-transparent focus:outline-none focus:bg-white dark:focus:bg-gray-900 focus:border-blue-500"></select>` : `
+            <div id="acct-dropdown" class="relative shrink-0">
+              <button id="acct-btn" title="Akun Drive"
+                class="max-w-44 sm:max-w-64 flex items-center gap-2 py-2 pl-3 pr-2 text-sm rounded-full bg-gray-100 dark:bg-gray-800 border border-transparent hover:bg-gray-200 dark:hover:bg-gray-700">
+                <span id="acct-btn-name" class="truncate max-w-20 sm:max-w-32 text-left"></span>
+                <span id="acct-btn-usage" class="shrink-0 text-[11px] text-gray-500 dark:text-gray-400 tabular-nums"></span>
+                <span class="material-icons-outlined text-base text-gray-500">expand_more</span>
+              </button>
+              <div id="acct-menu" class="hidden absolute right-0 mt-1 z-20 w-72 max-w-[85vw] max-h-80 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-lg"></div>
+            </div>` : `
             <div class="relative shrink-0">
               <span class="material-icons-outlined absolute left-3 top-1/2 -translate-y-1/2 text-lg text-gray-400 pointer-events-none">search</span>
               <input id="file-search" type="search" placeholder="Search in My Drive"
@@ -1546,15 +1554,34 @@ export function renderFilesPage() {
   if (rootDriveMode()) {
     // Selector akun: memilih akun yang isinya dikelola (tanpa Shared Folder).
     api('/api/accounts').then(accounts => {
-      const sel = main.querySelector('#acct-select');
-      if (!sel) return;
-      sel.innerHTML = accounts
-        .map(a => `<option value="${a.id}" ${String(a.id) === rootDriveAccountId() ? 'selected' : ''}>${escapeHtml(a.display_name || a.email)}</option>`)
-        .join('');
-      sel.onchange = () => {
-        localStorage.setItem(ROOT_ACCOUNT_KEY, sel.value);
-        window.location.hash = `#/root-drive?accountId=${sel.value}`;
+      const btn = main.querySelector('#acct-btn');
+      const menu = main.querySelector('#acct-menu');
+      if (!btn || !menu) return;
+      const nameOf = (a) => a.display_name || a.email;
+      const usageOf = (a) => `${formatStorage(a.storage_used || 0)} / ${formatStorage(a.storage_limit || 0)}`;
+      const current = accounts.find(a => String(a.id) === rootDriveAccountId()) || accounts[0];
+      if (current) {
+        main.querySelector('#acct-btn-name').textContent = nameOf(current);
+        main.querySelector('#acct-btn-usage').textContent = usageOf(current);
+      }
+      menu.innerHTML = accounts.map(a => `
+        <button data-id="${a.id}" class="w-full flex items-center gap-3 px-3 py-2 text-sm text-left hover:bg-gray-50 dark:hover:bg-gray-800 ${String(a.id) === rootDriveAccountId() ? 'bg-blue-50 dark:bg-blue-900/30' : ''}">
+          <span class="truncate">${escapeHtml(nameOf(a))}</span>
+          <span class="ml-auto shrink-0 text-[11px] text-gray-500 dark:text-gray-400 tabular-nums">${usageOf(a)}</span>
+          ${String(a.id) === rootDriveAccountId() ? '<span class="material-icons-outlined text-base text-blue-600 dark:text-blue-400">check</span>' : ''}
+        </button>`).join('');
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        menu.classList.toggle('hidden');
       };
+      menu.onclick = (e) => {
+        const item = e.target.closest('button[data-id]');
+        if (!item) return;
+        menu.classList.add('hidden');
+        localStorage.setItem(ROOT_ACCOUNT_KEY, item.dataset.id);
+        window.location.hash = `#/root-drive?accountId=${item.dataset.id}`;
+      };
+      document.addEventListener('click', () => menu.classList.add('hidden'));
       const remembered = localStorage.getItem(ROOT_ACCOUNT_KEY);
       const active = rootDriveAccountId();
       if (active) {
