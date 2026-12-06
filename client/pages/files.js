@@ -326,7 +326,8 @@ function openPreview(fileId, name, mimeType, startInEdit = false) {
 
     area.readOnly = true;
 
-    fetch(withScope(`/api/files/${fileId}/preview`))
+    // Teks bisa diedit di tempat: jangan pakai cache 5 menit milik pratinjau media.
+    fetch(withScope(`/api/files/${fileId}/preview?t=${Date.now()}`))
       .then(res => {
         if (!res.ok) throw new Error('Failed to load file');
         return res.text();

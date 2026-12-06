@@ -50,18 +50,19 @@ beforeAll(async () => {
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-async function req(method, path, { body, cookie, form } = {}) {
+async function req(method, path, { body, cookie, form, headers } = {}) {
   const res = await app.request(path, {
     method,
     headers: {
       ...(cookie ? { Cookie: cookie } : {}),
-      ...(body ? { 'Content-Type': 'application/json' } : {})
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(headers || {})
     },
     body: form || (body ? JSON.stringify(body) : undefined)
   });
   let data = null;
   try { data = await res.json(); } catch {}
-  return { status: res.status, data, cookie: res.headers.get('set-cookie') };
+  return { status: res.status, data, cookie: res.headers.get('set-cookie'), headers: res.headers };
 }
 
 async function login(username, password) {
@@ -149,6 +150,13 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
     r = await req('GET', `/api/files/B1/preview?accountId=${accB}`, { cookie: cRoot });
     expect(r.status).toBe(200);
     expect(calls.at(-1).auth).toBe('Bearer tok-b');
+
+    // Pratinjau boleh di-cache browser dan membalas 304 saat masih segar.
+    expect(r.headers.get('cache-control')).toBe('private, max-age=300');
+    const etag = r.headers.get('etag');
+    expect(etag).toBeTruthy();
+    r = await req('GET', `/api/files/B1/preview?accountId=${accB}`, { cookie: cRoot, headers: { 'If-None-Match': etag } });
+    expect(r.status).toBe(304);
 
     // Unggahan Root Drive mendarat di akun yang dipilih, tanpa cek share folder.
     const form = new FormData();

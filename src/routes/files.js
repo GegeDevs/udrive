@@ -610,6 +610,12 @@ files.get('/:fileId/preview', async (c) => {
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const rangeHeader = c.req.header('Range');
+  // Cache di browser: buka-tutup pratinjau file yang sama tak perlu unduh ulang.
+  // ETag ikut modifiedTime supaya perubahaan isi tetap terdeteksi setelah TTL.
+  const cacheHeaders = (metadata) => ({
+    'Cache-Control': 'private, max-age=300',
+    ETag: `"${fileId}-${metadata.modifiedTime || metadata.size || ''}"`
+  });
 
   if (rangeHeader) {
     const { metadata, body } = await drive.downloadFileRange(c.env, db, accountId, fileId, rangeHeader);
@@ -626,18 +632,24 @@ files.get('/:fileId/preview', async (c) => {
         'Content-Range': `bytes ${start}-${end}/${totalSize}`,
         'Accept-Ranges': 'bytes',
         'Content-Length': String(chunkSize),
-        'Content-Disposition': `inline; filename="${encodeURIComponent(metadata.name)}"`
+        'Content-Disposition': `inline; filename="${encodeURIComponent(metadata.name)}"`,
+        ...cacheHeaders(metadata)
       }
     });
   }
 
   const { metadata, body } = await drive.downloadFile(c.env, db, accountId, fileId);
+  const etag = `"${fileId}-${metadata.modifiedTime || metadata.size || ''}"`;
+  if (c.req.header('If-None-Match') === etag) {
+    return new Response(null, { status: 304, headers: cacheHeaders(metadata) });
+  }
   return new Response(body, {
     headers: {
       'Content-Type': metadata.mimeType || 'application/octet-stream',
       'Content-Disposition': `inline; filename="${encodeURIComponent(metadata.name)}"`,
       'Accept-Ranges': 'bytes',
-      ...(metadata.size ? { 'Content-Length': metadata.size } : {})
+      ...(metadata.size ? { 'Content-Length': metadata.size } : {}),
+      ...cacheHeaders(metadata)
     }
   });
 });

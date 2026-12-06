@@ -92,7 +92,7 @@ export async function updateFileContent(env, db, accountId, fileId, fileBuffer, 
 
 export async function downloadFile(env, db, accountId, fileId) {
   const headers = await getAuthHeaders(env, db, accountId);
-  const metaRes = await fetch(`${DRIVE_API}/files/${fileId}?fields=name,mimeType,size`, { headers });
+  const metaRes = await fetch(`${DRIVE_API}/files/${fileId}?fields=name,mimeType,size,modifiedTime`, { headers });
   if (!metaRes.ok) throw new Error('File metadata fetch failed');
   const metadata = await metaRes.json();
 
@@ -104,7 +104,7 @@ export async function downloadFile(env, db, accountId, fileId) {
 
 export async function downloadFileRange(env, db, accountId, fileId, rangeHeader) {
   const headers = await getAuthHeaders(env, db, accountId);
-  const metaRes = await fetch(`${DRIVE_API}/files/${fileId}?fields=name,mimeType,size`, { headers });
+  const metaRes = await fetch(`${DRIVE_API}/files/${fileId}?fields=name,mimeType,size,modifiedTime`, { headers });
   if (!metaRes.ok) throw new Error('File metadata fetch failed');
   const metadata = await metaRes.json();
 
