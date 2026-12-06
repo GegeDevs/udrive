@@ -44,6 +44,18 @@ async function resolveFileOwnerAccountId(c, db, fileId, user) {
   return primaryId;
 }
 
+// Akun untuk operasi file. Halaman Root Drive mengirim petunjuk ?accountId=;
+// petunjuk hanya dipakai bila akun itu memang milik user.
+async function opAccountId(c, db, user, fileId = null) {
+  const hint = c.req.query('accountId');
+  if (hint) {
+    const row = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE id = ?')).bind(hint).first();
+    if (row) return row.id;
+  }
+  if (fileId) return resolveFileOwnerAccountId(c, db, fileId, user);
+  return getPrimaryAccountId(db, user);
+}
+
 async function deleteOneFile(env, db, fileId, accountId) {
   await drive.deleteFile(env, db, accountId, fileId);
   await db.prepare('DELETE FROM file_owners WHERE file_id = ?').bind(fileId).run();
@@ -160,7 +172,7 @@ registerJobHandler('delete-items', async ({ db, env, user, payload, progress, is
     if (isCancelled()) throw new JobCancelled();
 
     try {
-      const accountId = await resolveFileOwnerAccountId({ env }, db, ids[i], user);
+      const accountId = payload.accountId || await resolveFileOwnerAccountId({ env }, db, ids[i], user);
       if (!accountId) throw new Error('Owner account not found');
 
       const info = await drive.getFileInfo(env, db, accountId, ids[i]);
@@ -399,13 +411,21 @@ files.get('/', async (c) => {
   if (err) return err;
 
   const db = c.get("db");
-  const folderId = c.req.query('folderId') || await sharedFolderId(db, user);
+  // root=1 → mode Root Drive: isi satu akun di luar Shared Folder.
+  const rootMode = c.req.query('root') === '1';
+  const folderId = c.req.query('folderId') || (rootMode ? 'root' : await sharedFolderId(db, user));
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
-  const accountId = await getPrimaryAccountId(db, user);
+  const accountId = rootMode ? await opAccountId(c, db, user) : await getPrimaryAccountId(db, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
-  const result = await drive.listFiles(c.env, db, accountId, folderId);
+  let result = await drive.listFiles(c.env, db, accountId, folderId);
+
+  // Shared Folder tidak ikut tampil di akar Root Drive.
+  if (rootMode && folderId === 'root') {
+    const shared = await sharedFolderId(db, user);
+    if (shared) result = result.filter(f => f.id !== shared);
+  }
 
   // Hide share folder from root listing for slave users without share permission
   if (!c.req.query('folderId') && user.role !== 'master') {
@@ -433,11 +453,18 @@ files.post('/upload', async (c) => {
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
   const buffer = await file.arrayBuffer();
-  const account = await selectAccount(db, buffer.byteLength, user);
+  // Root Drive: unggah ke akun yang dipilih (petunjuk ?accountId=), bukan acak.
+  const hint = await opAccountId(c, db, user);
+  const account = hint
+    ? await db.prepare(scoped(user, 'SELECT id, email, storage_limit, storage_used FROM accounts WHERE id = ?')).bind(hint).first()
+    : await selectAccount(db, buffer.byteLength, user);
   if (!account) return c.json({ error: 'Insufficient storage across all accounts' }, 507);
+  if (hint && (account.storage_limit - account.storage_used) < buffer.byteLength) {
+    return c.json({ error: `Not enough space on ${account.email}` }, 507);
+  }
 
-  // Ensure the selected account has access to the shared folder
-  const hasAccess = await drive.ensureAccountFolderAccess(c.env, db, account.id, folderId);
+  // Unggahan Root Drive mendarat di drive akun itu sendiri, tak perlu share.
+  const hasAccess = folderId === 'root' ? true : await drive.ensureAccountFolderAccess(c.env, db, account.id, folderId);
   if (!hasAccess) {
     await logSystem(db, 'error', `Upload failed: account ${account.email} cannot access shared folder`, `file: ${file.name}, folder: ${folderId}`, user.id);
     return c.json({ error: 'Shared folder not found or account has no write access. Check Settings > Shared Folder ID.' }, 500);
@@ -463,7 +490,7 @@ files.get('/:fileId/info', async (c) => {
 
   const db = c.get("db");
   const fileId = c.req.param('fileId');
-  const primaryId = await getPrimaryAccountId(db, user);
+  const primaryId = await opAccountId(c, db, user, fileId);
   if (!primaryId) return c.json({ error: 'No primary account set' }, 400);
 
   const fileInfo = await drive.getFileInfo(c.env, db, primaryId, fileId);
@@ -500,7 +527,7 @@ files.get('/:fileId/download', async (c) => {
 
   const db = c.get("db");
   const fileId = c.req.param('fileId');
-  const accountId = await getPrimaryAccountId(db, user);
+  const accountId = await opAccountId(c, db, user, fileId);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const { metadata, body } = await drive.downloadFile(c.env, db, accountId, fileId);
@@ -524,7 +551,7 @@ files.post('/:fileId/download-token', async (c) => {
 
   const db = c.get("db");
   const fileId = c.req.param('fileId');
-  const accountId = await getPrimaryAccountId(db, user);
+  const accountId = await opAccountId(c, db, user, fileId);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   // Get file size to calculate expiry
@@ -559,7 +586,7 @@ files.get('/:fileId/thumbnail', async (c) => {
   const db = c.get("db");
   const fileId = c.req.param('fileId');
   const size = parseInt(c.req.query('size') || '200');
-  const accountId = await resolveFileOwnerAccountId(c, db, fileId, user);
+  const accountId = await opAccountId(c, db, user, fileId);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.getThumbnail(c.env, db, accountId, fileId, size);
@@ -583,7 +610,7 @@ files.get('/:fileId/preview', async (c) => {
 
   const db = c.get("db");
   const fileId = c.req.param('fileId');
-  const accountId = await resolveFileOwnerAccountId(c, db, fileId, user);
+  const accountId = await opAccountId(c, db, user, fileId);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const rangeHeader = c.req.header('Range');
@@ -631,7 +658,7 @@ files.post('/folder', async (c) => {
   const folderId = parentId || await sharedFolderId(db, user);
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
-  const accountId = await getPrimaryAccountId(db, user);
+  const accountId = await opAccountId(c, db, user);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.createFolder(c.env, db, accountId, folderId, name);
@@ -651,7 +678,7 @@ files.put('/:fileId/content', async (c) => {
 
   const db = c.get("db");
   const fileId = c.req.param('fileId');
-  const accountId = await resolveFileOwnerAccountId(c, db, fileId, user);
+  const accountId = await opAccountId(c, db, user, fileId);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const body = await c.req.text();
@@ -676,7 +703,7 @@ files.patch('/:fileId', async (c) => {
   const db = c.get("db");
   const fileId = c.req.param('fileId');
   const { name } = await c.req.json();
-  const accountId = await getPrimaryAccountId(db, user);
+  const accountId = await opAccountId(c, db, user, fileId);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.renameFile(c.env, db, accountId, fileId, name);
@@ -695,7 +722,7 @@ files.delete('/:fileId', async (c) => {
   const fileId = c.req.param('fileId');
 
   try {
-    const accountId = await resolveFileOwnerAccountId(c, db, fileId, user);
+    const accountId = await opAccountId(c, db, user, fileId);
     if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
     const fileInfo = await drive.getFileInfo(c.env, db, accountId, fileId);
@@ -735,10 +762,12 @@ files.post('/bulk-delete', async (c) => {
     return c.json({ error: 'No files selected' }, 400);
   }
 
+  // Mode Root Drive: semua id milik akun yang dipilih, jadi sertakan petunjuknya.
+  const accountId = c.req.query('accountId') ? await opAccountId(c, db, user) : null;
   const jobId = await enqueueJob(db, {
     type: 'delete-items',
     label: `Delete ${fileIds.length} item(s)`,
-    payload: { fileIds },
+    payload: { fileIds, accountId },
     userId: user.id
   });
 
@@ -756,7 +785,7 @@ files.post('/:fileId/move', async (c) => {
   const db = c.get("db");
   const fileId = c.req.param('fileId');
   const { newParentId, oldParentId } = await c.req.json();
-  const accountId = await getPrimaryAccountId(db, user);
+  const accountId = await opAccountId(c, db, user, fileId);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   // Get actual parent if oldParentId not provided
@@ -785,7 +814,7 @@ files.post('/:fileId/copy', async (c) => {
   const db = c.get("db");
   const fileId = c.req.param('fileId');
   const { destinationId } = await c.req.json();
-  const accountId = await getPrimaryAccountId(db, user);
+  const accountId = await opAccountId(c, db, user, fileId);
   if (!accountId) return c.json({ error: 'No primary account set' }, 400);
 
   const result = await drive.copyFile(c.env, db, accountId, fileId, destinationId);
