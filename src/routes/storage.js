@@ -38,6 +38,7 @@ async function scanExtensions(env, db, user) {
 
   const limit = Math.max(8, await getConcurrencyLimit(db));
   const counts = new Map();
+  const bytesByEmail = new Map(); // pemilik file -> { used, files }
   let files = 0;
   let folders = 0;
   let truncated = false;
@@ -68,6 +69,11 @@ async function scanExtensions(env, db, user) {
           files++;
           const ext = extOf(child);
           counts.set(ext, (counts.get(ext) || 0) + 1);
+          const email = String(child.owners?.[0]?.emailAddress || '').toLowerCase();
+          const slot = bytesByEmail.get(email) || { used: 0, files: 0 };
+          slot.used += Number(child.size || 0);
+          slot.files++;
+          bytesByEmail.set(email, slot);
         }
       }
     }
@@ -78,7 +84,16 @@ async function scanExtensions(env, db, user) {
     .slice(0, EXT_TOP)
     .map(([ext, count]) => ({ ext, count }));
 
-  return { scanned_at: Date.now(), files, folders, truncated, top };
+  // Pemakaian per akun dihitung dari isi folder bersama saja, dipetakan ke id
+  // akun lewat email pemilik (folder bersama ada di drive pemilik, jadi tiap
+  // file di dalamnya dimiliki akun yang mengunggahnya).
+  const { results: accs } = await db.prepare(scoped(user, 'SELECT id, email FROM accounts')).all();
+  const idByEmail = new Map(accs.map(a => [String(a.email || '').toLowerCase(), a.id]));
+  const perAccount = [...bytesByEmail.entries()]
+    .map(([email, v]) => ({ accountId: idByEmail.get(email) ?? null, used: v.used, files: v.files }))
+    .sort((a, b) => b.used - a.used);
+
+  return { scanned_at: Date.now(), files, folders, truncated, top, per_account: perAccount };
 }
 
 // Statistik My Drive. Angka kuota/file diambil dari DB (kuota akun + jumlah file

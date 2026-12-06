@@ -27,6 +27,10 @@ export function renderStoragePage() {
 
   const body = main.querySelector('#storage-body');
 
+  // Data akun terakhir dari /stats, dipakai saat menggabungkan pemakaian hasil
+  // pindai (per akun) dengan nama dan warna kartunya.
+  let lastAccounts = [];
+
   async function load() {
     try {
       const { totals, accounts } = await api('/api/storage/stats');
@@ -61,11 +65,11 @@ export function renderStoragePage() {
     let cum = 0;
 
     const slices = accounts
-      .filter(acc => (acc.storage_used || 0) > 0)
+      .filter(acc => (acc.used || 0) > 0)
       .map(acc => {
-        const length = totalUsed > 0 ? (acc.storage_used / totalUsed) * circumference : 0;
-        const share = totalUsed > 0 ? ((acc.storage_used / totalUsed) * 100).toFixed(1) : '0.0';
-        const title = `${acc.display_name || acc.email} — ${formatStorage(acc.storage_used || 0)} (${share}%)`;
+        const length = totalUsed > 0 ? (acc.used / totalUsed) * circumference : 0;
+        const share = totalUsed > 0 ? ((acc.used / totalUsed) * 100).toFixed(1) : '0.0';
+        const title = `${acc.display_name || acc.email} — ${formatStorage(acc.used || 0)} (${share}%)`;
         const slice = `<circle cx="80" cy="80" r="${radius}" fill="none" stroke="${acc.card_color || '#9CA3AF'}" stroke-width="22" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-cum}"><title>${escapeHtml(title)}</title></circle>`;
         cum += length;
         return slice;
@@ -89,7 +93,7 @@ export function renderStoragePage() {
 
   function render(totals, accounts) {
     const percent = totals.storage_limit > 0 ? (totals.storage_used / totals.storage_limit) * 100 : 0;
-    const sorted = [...accounts].sort((a, b) => (b.storage_used || 0) - (a.storage_used || 0));
+    lastAccounts = accounts;
 
     body.innerHTML = `
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -99,51 +103,104 @@ export function renderStoragePage() {
         ${card('Jumlah file', totals.file_count, `${totals.indexed_files} terindeks`)}
       </div>
 
-      <h3 class="text-sm font-medium text-gray-600 dark:text-gray-400 mt-6 mb-2">Pemakaian per akun</h3>
+      <h3 class="text-sm font-medium text-gray-600 dark:text-gray-400 mt-6 mb-2">Pemakaian per akun <span class="text-xs font-normal">(isi Shared Folder)</span></h3>
       ${accounts.length === 0
         ? '<div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 text-sm text-gray-500 dark:text-gray-400">Belum ada akun Drive.</div>'
-        : `<div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 flex flex-col lg:flex-row lg:items-center gap-6">
-            ${pieChart(sorted, totals.storage_used)}
-            <div class="flex-1 w-full min-w-0">
-              <div class="grid grid-cols-1 xl:grid-cols-2 gap-x-6">
-                ${sorted.map((acc, i) => {
-                  const share = totals.storage_used > 0 ? ((acc.storage_used || 0) / totals.storage_used) * 100 : 0;
-                  return `
-                    <div class="flex items-center gap-2 py-1 min-w-0 ${i >= COLLAPSED_ROWS ? 'acct-extra hidden' : ''}">
-                      <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${acc.card_color || '#9CA3AF'}"></span>
-                      <span class="text-xs truncate">${escapeHtml(acc.display_name || acc.email)}</span>
-                      ${acc.is_primary ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200 shrink-0">Primary</span>' : ''}
-                      <span class="text-[11px] text-gray-500 dark:text-gray-400 ml-auto shrink-0 tabular-nums">${formatStorage(acc.storage_used || 0)} · ${share.toFixed(1)}%</span>
-                    </div>
-                  `;
-                }).join('')}
-              </div>
-              ${sorted.length > COLLAPSED_ROWS ? `
-                <button id="acct-toggle" class="btn-secondary text-xs mt-3">
-                  <span class="material-icons-outlined" style="font-size:18px">expand_more</span>
-                  <span>Tampilkan semua (${sorted.length})</span>
-                </button>` : ''}
-            </div>
-          </div>`}
+        : '<div id="storage-usage"></div>'}
 
       <h3 class="text-sm font-medium text-gray-600 dark:text-gray-400 mt-6 mb-2">10 ekstensi terbanyak</h3>
       <div id="storage-ext" class="rounded-xl border border-gray-200 dark:border-gray-700 p-4"></div>
     `;
 
-    // Expand/collapse daftar akun (default: 5 teratas saja).
-    const toggle = body.querySelector('#acct-toggle');
+    renderUsage(null);
+  }
+
+  // Pemakaian per akun = ukuran file di dalam Shared Folder yang dimiliki akun
+  // itu (hasil pindai). Angka kuota drive penuh tetap dipakai di kartu atas.
+  function renderUsage(state) {
+    const box = body.querySelector('#storage-usage');
+    if (!box) return;
+
+    if (!state || !state.scanned_at) {
+      box.innerHTML = `
+        <div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+          <p class="text-sm text-gray-500 dark:text-gray-400 flex-1">Belum dipindai. Pemakaian per akun dihitung dari isi Shared Folder.</p>
+          <button id="usage-scan" class="btn-secondary text-xs"><span class="material-icons-outlined">search</span><span>Pindai sekarang</span></button>
+        </div>`;
+      box.querySelector('#usage-scan').onclick = scan;
+      return;
+    }
+
+    if (state.scanning) {
+      box.innerHTML = `
+        <div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 flex items-center gap-3 text-sm text-gray-500 dark:text-gray-400">
+          <div class="animate-spin rounded-full h-5 w-5 border-b-2 border-blue-600"></div>
+          <span>Menghitung pemakaian per akun…</span>
+        </div>`;
+      return;
+    }
+
+    if (state.error || !state.per_account) {
+      box.innerHTML = `<div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 text-sm text-gray-500 dark:text-gray-400">${escapeHtml(state.error || 'Data pemakaian belum tersedia. Pindai ulang.')}</div>`;
+      return;
+    }
+
+    let unknown = 0;
+    const rows = [];
+    for (const row of state.per_account) {
+      const acc = row.accountId ? lastAccounts.find(a => a.id === row.accountId) : null;
+      if (acc) rows.push({ ...acc, used: row.used });
+      else unknown += row.used;
+    }
+    if (unknown > 0) rows.push({ id: null, label: 'Lainnya (tanpa akun)', card_color: '#9CA3AF', used: unknown });
+    rows.sort((a, b) => b.used - a.used);
+    const totalUsed = rows.reduce((sum, r) => sum + r.used, 0);
+
+    if (rows.length === 0) {
+      box.innerHTML = '<div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 text-sm text-gray-500 dark:text-gray-400">Shared Folder masih kosong.</div>';
+      return;
+    }
+
+    box.innerHTML = `
+      <div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 flex flex-col lg:flex-row lg:items-center gap-6">
+        ${pieChart(rows, totalUsed)}
+        <div class="flex-1 w-full min-w-0">
+          <div class="grid grid-cols-1 xl:grid-cols-2 gap-x-6">
+            ${rows.map((acc, i) => {
+              const share = totalUsed > 0 ? (acc.used / totalUsed) * 100 : 0;
+              return `
+                <div class="flex items-center gap-2 py-1 min-w-0 ${i >= COLLAPSED_ROWS ? 'acct-extra hidden' : ''}">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${acc.card_color || '#9CA3AF'}"></span>
+                  <span class="text-xs truncate">${escapeHtml(acc.label || acc.display_name || acc.email)}</span>
+                  ${acc.is_primary ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200 shrink-0">Primary</span>' : ''}
+                  <span class="text-[11px] text-gray-500 dark:text-gray-400 ml-auto shrink-0 tabular-nums">${formatStorage(acc.used)} · ${share.toFixed(1)}%</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">Total di Shared Folder: ${formatStorage(totalUsed)}</p>
+          ${rows.length > COLLAPSED_ROWS ? `
+            <button id="acct-toggle" class="btn-secondary text-xs mt-3">
+              <span class="material-icons-outlined" style="font-size:18px">expand_more</span>
+              <span>Tampilkan semua (${rows.length})</span>
+            </button>` : ''}
+        </div>
+      </div>`;
+
+    const toggle = box.querySelector('#acct-toggle');
     if (toggle) {
       toggle.onclick = () => {
         const expanded = toggle.dataset.expanded === '1';
         toggle.dataset.expanded = expanded ? '0' : '1';
-        body.querySelectorAll('.acct-extra').forEach(el => el.classList.toggle('hidden', expanded));
+        box.querySelectorAll('.acct-extra').forEach(el => el.classList.toggle('hidden', expanded));
         toggle.querySelector('.material-icons-outlined').textContent = expanded ? 'expand_more' : 'expand_less';
-        toggle.querySelector('span:last-child').textContent = expanded ? `Tampilkan semua (${sorted.length})` : 'Ringkas';
+        toggle.querySelector('span:last-child').textContent = expanded ? `Tampilkan semua (${rows.length})` : 'Ringkas';
       };
     }
   }
 
   function renderExtensions(state) {
+    renderUsage(state);
     const box = body.querySelector('#storage-ext');
     if (!box) return;
 

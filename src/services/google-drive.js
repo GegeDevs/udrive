@@ -25,7 +25,7 @@ export async function listFiles(env, db, accountId, folderId) {
 export async function listAllFiles(env, db, accountId, folderId) {
   const headers = await getAuthHeaders(env, db, accountId);
   const q = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
-  const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,size,modifiedTime)');
+  const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,size,modifiedTime,owners(emailAddress))');
 
   const allFiles = [];
   let pageToken = null;

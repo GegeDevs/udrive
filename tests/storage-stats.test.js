@@ -143,18 +143,20 @@ test('statistik storage: total, scoping pemilik, dan izin storage:view', async (
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'ROOT')")
     .bind(`shared_folder_id:${rootId}`).run();
 
+  const own = (email) => [{ emailAddress: email }];
   const tree = {
     ROOT: [
-      { id: 'f1', name: 'Soal UTS.PDF', mimeType: 'application/pdf' },
-      { id: 'f2', name: 'laporan.pdf', mimeType: 'application/pdf' },
-      { id: 'f3', name: 'Dokumen', mimeType: 'application/vnd.google-apps.document' },
-      { id: 'f4', name: 'catatan', mimeType: 'text/plain' },
+      { id: 'f1', name: 'Soal UTS.PDF', mimeType: 'application/pdf', size: '100', owners: own('root-a@drive.test') },
+      { id: 'f2', name: 'laporan.pdf', mimeType: 'application/pdf', size: '200', owners: own('root-a@drive.test') },
+      { id: 'f3', name: 'Dokumen', mimeType: 'application/vnd.google-apps.document', owners: own('root-a@drive.test') },
+      { id: 'f4', name: 'catatan', mimeType: 'text/plain', size: '50', owners: own('root-b@drive.test') },
       { id: 'd1', name: 'Sub', mimeType: 'application/vnd.google-apps.folder' }
     ],
     d1: [
-      { id: 'f5', name: 'banner.JPG', mimeType: 'image/jpeg' },
-      { id: 'f6', name: 'final.pdf', mimeType: 'application/pdf' },
-      { id: 'f7', name: 'arsip.tar.gz', mimeType: 'application/gzip' }
+      { id: 'f5', name: 'banner.JPG', mimeType: 'image/jpeg', size: '10', owners: own('root-b@drive.test') },
+      { id: 'f6', name: 'final.pdf', mimeType: 'application/pdf', size: '300', owners: own('root-b@drive.test') },
+      // Pemilik di luar daftar akun (mis. dibagikan orang lain) masuk keranjang Lainnya.
+      { id: 'f7', name: 'arsip.tar.gz', mimeType: 'application/gzip', size: '5', owners: own('orang@lain.test') }
     ]
   };
 
@@ -181,6 +183,16 @@ test('statistik storage: total, scoping pemilik, dan izin storage:view', async (
     { ext: 'gdoc', count: 1 },
     { ext: 'gz', count: 1 },
     { ext: 'jpg', count: 1 }
+  ]);
+
+  // Pemakaian per akun = ukuran file di dalam Shared Folder milik akun itu.
+  const idOf = Object.fromEntries(
+    (await db.prepare("SELECT id, email FROM accounts WHERE email LIKE 'root-%'").all()).results.map(a => [a.email, a.id])
+  );
+  expect(r.data.per_account).toEqual([
+    { accountId: idOf['root-b@drive.test'], used: 360, files: 3 },
+    { accountId: idOf['root-a@drive.test'], used: 300, files: 3 },
+    { accountId: null, used: 5, files: 1 }
   ]);
 
   // Hasil pindai di-cache per pemilik: Tier 2 tidak melihat hasil root.
