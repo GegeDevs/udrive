@@ -551,9 +551,17 @@ function hasParentFolder() {
   return !searchActive && (folderStack.length > 0 || !!getQueryParams().get('folderId'));
 }
 
+// Folder induk: entri sebelumnya di stack, atau akar drive. Di Root Drive akar
+// akun dipanggil 'root' oleh API Drive.
+function parentFolderId() {
+  if (folderStack.length > 1) return folderStack[folderStack.length - 2].id;
+  return rootDriveMode() ? 'root' : null;
+}
+
 // Go one level up: previous folder in the stack, or the drive root.
 function goUpFolder() {
-  window.location.hash = hashFor(folderStack.length > 1 ? folderStack[folderStack.length - 2].id : null);
+  const parent = parentFolderId();
+  window.location.hash = hashFor(parent === 'root' ? null : parent);
 }
 
 // Opening a folder from search results must rebuild the breadcrumb from the
@@ -848,7 +856,33 @@ let selectionMode = false;
 function bindFileEvents(container) {
   const fileItems = container.querySelectorAll('.file-item');
 
-  container.querySelector('.file-up')?.addEventListener('click', goUpFolder);
+  const upRow = container.querySelector('.file-up');
+  if (upRow) {
+    upRow.addEventListener('click', goUpFolder);
+    // ".." juga jadi sasaran drop: item pindah ke folder induk.
+    if (hasPermission('drive:move')) {
+      upRow.addEventListener('dragover', (e) => {
+        if (!draggingIds) return; // file dari OS: biarkan drop zone yang menangani
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'move';
+        upRow.classList.add('ring-2', 'ring-blue-400', 'ring-inset');
+      });
+      upRow.addEventListener('dragleave', () => {
+        upRow.classList.remove('ring-2', 'ring-blue-400', 'ring-inset');
+      });
+      upRow.addEventListener('drop', async (e) => {
+        if (!draggingIds) return;
+        e.preventDefault();
+        e.stopPropagation();
+        upRow.classList.remove('ring-2', 'ring-blue-400', 'ring-inset');
+        const ids = draggingIds;
+        const dest = parentFolderId();
+        draggingIds = null;
+        if (ids.length && !ids.includes(dest)) await moveIntoFolder(ids, dest);
+      });
+    }
+  }
 
   fileItems.forEach((row, index) => {
     let longPressTimer = null;
