@@ -94,10 +94,11 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
   const accT2 = await addAccount(t2Id, 't2@drive.test', 'tok-t2', { primary: true });
 
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('shared_folder_id', 'SHARED')").run();
+  await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('share_folder_id', 'SHARE')").run();
 
   const tree = {
     root: [folder('SHARED', 'Shared UDrive'), file('B1', 'b1.txt')],
-    SHARED: [file('S1', 's1.txt')],
+    SHARED: [file('S1', 's1.txt'), folder('SHARE', 'File Share')],
     SUBF: [file('C1', 'c1.txt')]
   };
 
@@ -123,7 +124,7 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
     expect(r.data.map(f => f.name)).toEqual(['b1.txt']);
     expect(calls.at(-1).auth).toBe('Bearer tok-b');
 
-    // Subfolder: isinya tampil apa adanya (bukan akar, tak ada penyaringan).
+    // Subfolder: hanya folder File Share yang tetap disembunyikan.
     r = await req('GET', `/api/files?root=1&accountId=${accB}&folderId=SHARED`, { cookie: cRoot });
     expect(r.data.map(f => f.name)).toEqual(['s1.txt']);
 
@@ -137,9 +138,11 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
     expect(r.status).toBe(200);
     expect(calls.at(-1).auth).toBe('Bearer tok-t2');
 
-    // Mode biasa (tanpa root=1) tetap memakai shared folder dan tidak menyaring apa pun.
+    // Mode biasa (tanpa root=1): folder File Share juga disembunyikan, termasuk
+    // untuk master (dulu hanya disembunyikan dari slave).
     r = await req('GET', '/api/files', { cookie: cRoot });
     expect(r.data.map(f => f.name)).toEqual(['s1.txt']);
+    expect(r.data.map(f => f.id)).not.toContain('SHARE');
     expect(decodeURIComponent(calls.at(-1).url)).toContain("'SHARED' in parents");
 
     // Unggahan Root Drive mendarat di akun yang dipilih, tanpa cek share folder.
