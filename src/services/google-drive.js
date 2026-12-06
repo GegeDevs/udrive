@@ -365,10 +365,13 @@ export async function findSharedFolderOwner(env, db, folderId, user = null) {
   return results.find(id => id !== null) ?? null;
 }
 
-// Delete only the files inside the shared folder (direct children, including
-// trashed ones). The shared folder itself is kept — deleting a child folder
-// removes everything nested inside it. When excludeFolderId is set (the File
-// Share folder), that folder and anything directly inside it is kept too.
+// Delete only the files this account owns inside the shared folder (direct
+// children, including trashed ones). The shared folder itself is kept —
+// deleting a child folder removes everything nested inside it. Every account
+// runs this with its own token, and `'me' in owners` splits the children so
+// each file is deleted only by the account that owns it. When excludeFolderId
+// is set (the File Share folder), that folder and anything directly inside it
+// is kept too.
 export async function cleanSharedFolderContents(env, db, accountId, folderId, excludeFolderId) {
   const headers = await getAuthHeaders(env, db, accountId);
   let deleted = 0;
@@ -379,7 +382,7 @@ export async function cleanSharedFolderContents(env, db, accountId, folderId, ex
   for (const trashed of [false, true]) {
     let pageToken = null;
     do {
-      const q = encodeURIComponent(`'${folderId}' in parents and trashed = ${trashed}`);
+      const q = encodeURIComponent(`'${folderId}' in parents and trashed = ${trashed} and 'me' in owners`);
       const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,parents)');
       let url = `${DRIVE_API}/files?q=${q}&fields=${fields}&pageSize=1000`;
       if (pageToken) url += `&pageToken=${pageToken}`;
@@ -407,85 +410,6 @@ export async function cleanSharedFolderContents(env, db, accountId, folderId, ex
     } else {
       failed++;
       errors.push({ accountId, fileId: file.id, error: `${res.status}` });
-    }
-  }
-
-  return { deleted, failed, errors };
-}
-
-export async function cleanAllFiles(env, db, accountId, excludeFolderId) {
-  const headers = await getAuthHeaders(env, db, accountId);
-  let deleted = 0;
-  let failed = 0;
-  const errors = [];
-
-  // List all files owned by this account (including trashed)
-  const allFiles = [];
-  let pageToken = null;
-
-  do {
-    const q = encodeURIComponent("'me' in owners");
-    const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,parents)');
-    let url = `${DRIVE_API}/files?q=${q}&fields=${fields}&pageSize=1000`;
-    if (pageToken) url += `&pageToken=${pageToken}`;
-
-    const res = await fetch(url, { headers });
-    if (!res.ok) {
-      errors.push({ accountId, error: `List failed: ${res.status}` });
-      break;
-    }
-
-    const data = await res.json();
-    if (data.files) allFiles.push(...data.files);
-    pageToken = data.nextPageToken;
-  } while (pageToken);
-
-  // Build the exclusion set: the File Share folder plus every folder nested
-  // inside it (fixpoint over parents). Any file whose id or parent is in this
-  // set belongs to the share-folder tree and is kept untouched.
-  const excluded = new Set();
-  if (excludeFolderId) {
-    excluded.add(excludeFolderId);
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (const f of allFiles) {
-        if (f.mimeType === 'application/vnd.google-apps.folder' && !excluded.has(f.id) &&
-            (f.parents || []).some(p => excluded.has(p))) {
-          excluded.add(f.id);
-          grew = true;
-        }
-      }
-    }
-  }
-  const isExcluded = (f) =>
-    excluded.has(f.id) || (f.parents || []).some(p => excluded.has(p));
-
-  // Separate non-folders and folders (excluding the share-folder tree)
-  const nonFolders = allFiles.filter(f => f.mimeType !== 'application/vnd.google-apps.folder' && !isExcluded(f));
-  const folders = allFiles.filter(f => f.mimeType === 'application/vnd.google-apps.folder' && !isExcluded(f));
-
-  // Delete non-folders first
-  for (const file of nonFolders) {
-    const res = await fetch(`${DRIVE_API}/files/${file.id}`, { method: 'DELETE', headers });
-    if (res.ok || res.status === 404) {
-      deleted++;
-      await db.prepare('DELETE FROM file_owners WHERE file_id = ?').bind(file.id).run();
-    } else {
-      failed++;
-      errors.push({ accountId, fileId: file.id, error: `${res.status}` });
-    }
-  }
-
-  // Delete folders
-  for (const folder of folders) {
-    const res = await fetch(`${DRIVE_API}/files/${folder.id}`, { method: 'DELETE', headers });
-    if (res.ok || res.status === 404) {
-      deleted++;
-      await db.prepare('DELETE FROM file_owners WHERE file_id = ?').bind(folder.id).run();
-    } else {
-      failed++;
-      errors.push({ accountId, fileId: folder.id, error: `${res.status}` });
     }
   }
 

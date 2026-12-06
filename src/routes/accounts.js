@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { getStorageQuota, shareFolder, cleanAllFiles, findSharedFolderOwner, cleanSharedFolderContents } from '../services/google-drive.js';
+import { getStorageQuota, shareFolder, findSharedFolderOwner, cleanSharedFolderContents } from '../services/google-drive.js';
 import { mapWithConcurrency, getConcurrencyLimit } from '../services/concurrency.js';
 import { requireAuth, requirePermission, scoped, driveOwnerId } from '../middleware/auth.js';
 import { getSharedFolderId } from '../services/shared-folder.js';
@@ -169,10 +169,10 @@ accounts.post('/clean-all', async (c) => {
   const allErrors = [];
   const accountsDetail = [];
 
-  const cleanAccount = async (acc, isOwner) => {
-    const result = isOwner
-      ? await cleanSharedFolderContents(c.env, db, acc.id, sharedFolderId, shareFolderId)
-      : await cleanAllFiles(c.env, db, acc.id, shareFolderId);
+  // Setiap akun hanya membersihkan isi Shared Folder miliknya sendiri; file di
+  // luar folder bersama tidak pernah disentuh.
+  const cleanAccount = async (acc) => {
+    const result = await cleanSharedFolderContents(c.env, db, acc.id, sharedFolderId, shareFolderId);
     // Refresh storage quota
     try {
       const quota = await getStorageQuota(c.env, db, acc.id);
@@ -182,42 +182,31 @@ accounts.post('/clean-all', async (c) => {
     return result;
   };
 
-  const record = (acc, isOwner, result) => {
+  const record = (acc, result) => {
     totalDeleted += result.deleted;
     totalFailed += result.failed;
     allErrors.push(...result.errors);
-    accountsDetail.push({ accountId: acc.id, email: acc.email, mode: isOwner ? 'shared-folder-only' : 'full', deleted: result.deleted, failed: result.failed });
+    accountsDetail.push({ accountId: acc.id, email: acc.email, mode: 'shared-folder-only', deleted: result.deleted, failed: result.failed });
   };
 
-  const recordError = (acc, isOwner, message) => {
+  const recordError = (acc, message) => {
     totalFailed++;
     allErrors.push({ accountId: acc.id, error: message });
-    accountsDetail.push({ accountId: acc.id, email: acc.email, mode: isOwner ? 'shared-folder-only' : 'full', deleted: 0, failed: 1 });
+    accountsDetail.push({ accountId: acc.id, email: acc.email, mode: 'shared-folder-only', deleted: 0, failed: 1 });
   };
 
-  // 1) The shared folder owner is cleaned FIRST (sequential, folder-scoped)
-  const ownerAccount = accounts.find(a => a.id === ownerAccountId) || null;
-  if (ownerAccount) {
+  // Semua akun diproses paralel (batas konkurensi dari settings). Tiap akun
+  // hanya menyentuh item miliknya di dalam folder bersama.
+  const results = await mapWithConcurrency(accounts, await getConcurrencyLimit(db), async (acc) => {
     try {
-      record(ownerAccount, true, await cleanAccount(ownerAccount, true));
-    } catch (e) {
-      recordError(ownerAccount, true, e.message);
-    }
-  }
-
-  // 2) Every other account is wiped in parallel, respecting the
-  //    user-configurable concurrency limit from settings
-  const rest = accounts.filter(a => a.id !== ownerAccountId);
-  const results = await mapWithConcurrency(rest, await getConcurrencyLimit(db), async (acc) => {
-    try {
-      return { acc, ok: true, result: await cleanAccount(acc, false) };
+      return { acc, ok: true, result: await cleanAccount(acc) };
     } catch (e) {
       return { acc, ok: false, error: e.message };
     }
   });
   for (const r of results) {
-    if (r.ok) record(r.acc, false, r.result);
-    else recordError(r.acc, false, r.error);
+    if (r.ok) record(r.acc, r.result);
+    else recordError(r.acc, r.error);
   }
 
   await logActivity(db, user.id, user.username, 'clean_all', `owner: ${ownerAcc?.email || 'unknown'}, ${totalDeleted} deleted, ${totalFailed} failed`);

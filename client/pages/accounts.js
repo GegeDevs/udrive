@@ -149,7 +149,7 @@ export function renderAccountsPage() {
     const btn = main.querySelector('#btn-clean-all');
     if (btn.disabled) return;
 
-    if (!confirm('Permanently delete files INSIDE the shared folder on the account that owns it, and ALL files on every other account? This cannot be undone.')) {
+    if (!confirm('Permanently delete every file INSIDE the shared folder (across all accounts)? Files outside the shared folder are kept. This cannot be undone.')) {
       return;
     }
 
