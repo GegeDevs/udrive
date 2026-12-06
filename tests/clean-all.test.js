@@ -69,7 +69,7 @@ async function addAccount(email, accessToken, ownerId, primary = false) {
   ).bind(email, email.split('@')[0], accessToken, 'refresh', Date.now() + 3600000, primary ? 1 : 0, ownerId, 100, 10, 2).run();
 }
 
-test('clean all hanya menghapus isi Shared Folder, bukan seluruh drive akun', async () => {
+test('clean all hanya di dalam Shared Folder dan memakai akun pemilik tiap item', async () => {
   await req('POST', '/api/users/setup', { body: { username: 'root', password: 'secret1' } });
   const cookie = (await req('POST', '/api/users/login', { body: { username: 'root', password: 'secret1' } })).cookie;
 
@@ -80,6 +80,9 @@ test('clean all hanya menghapus isi Shared Folder, bukan seluruh drive akun', as
 
   const realFetch = globalThis.fetch;
   const calls = [];
+  const folder = { mimeType: 'application/vnd.google-apps.folder' };
+  const file = (id, name, email) => ({ id, name, mimeType: 'application/pdf', parents: ['SHARED'], owners: [{ emailAddress: email }] });
+
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url);
     const auth = opts.headers?.Authorization || '';
@@ -94,14 +97,20 @@ test('clean all hanya menghapus isi Shared Folder, bukan seluruh drive akun', as
     }
     if (u.includes('/files?q=')) {
       const q = decodeURIComponent(u);
-      const inShared = q.includes("'SHARED' in parents");
-      const trashed = q.includes('trashed = true');
-      if (!inShared || trashed) return { ok: true, json: async () => ({ files: [] }) };
-      // Tiap akun hanya melihat item miliknya sendiri di folder bersama.
-      const files = auth.includes('access-A')
-        ? [{ id: 'fA', name: 'a.pdf', mimeType: 'application/pdf', parents: ['SHARED'] }]
-        : [{ id: 'fB', name: 'b.pdf', mimeType: 'application/pdf', parents: ['SHARED'] }];
-      return { ok: true, json: async () => ({ files }) };
+      if (q.includes('trashed = true')) return { ok: true, json: async () => ({ files: [] }) };
+      // Isi folder bersama: file milik A, file milik B, dan folder milik A yang
+      // berisi file milik B (kepemilikan campur dalam satu pohon).
+      if (q.includes("'SHARED' in parents")) {
+        return { ok: true, json: async () => ({ files: [
+          file('fA', 'a.pdf', 'a@x.test'),
+          file('fB', 'b.pdf', 'b@x.test'),
+          { id: 'd1', name: 'folder-a', ...folder, parents: ['SHARED'], owners: [{ emailAddress: 'a@x.test' }] }
+        ] }) };
+      }
+      if (q.includes("'d1' in parents")) {
+        return { ok: true, json: async () => ({ files: [file('fN', 'nested-b.pdf', 'b@x.test')] }) };
+      }
+      return { ok: true, json: async () => ({ files: [] }) };
     }
     if ((opts.method || 'GET') === 'DELETE') {
       return { ok: true, status: 204, json: async () => ({}) };
@@ -113,21 +122,31 @@ test('clean all hanya menghapus isi Shared Folder, bukan seluruh drive akun', as
     const r = await req('POST', '/api/accounts/clean-all', { body: { confirmation: 'CLEAN ALL' }, cookie });
     expect(r.status).toBe(200);
     expect(r.data.sharedFolderId).toBe('SHARED');
-    expect(r.data.deleted).toBe(2);
+    expect(r.data.ownerEmail).toBe('a@x.test');
+    expect(r.data.deleted).toBe(4);
+    expect(r.data.failed).toBe(0);
     expect(r.data.accounts.every(a => a.mode === 'shared-folder-only')).toBe(true);
 
-    // Listing penghapusan (halaman ber-nextPageToken); hitungan kuota di /about
-    // memakai query lain dan tidak dihitung.
+    // Listing penelusuran penghapusan (ber-nextPageToken); hitungan kuota di
+    // /about memakai query 'me' in owners sendiri dan bukan bagian penghapusan.
     const listings = calls.filter(c => c.url.includes('/files?q=') && c.url.includes('nextPageToken'));
-    expect(listings.length).toBe(4); // 2 akun x (trashed false, true)
+    expect(listings.length).toBeGreaterThan(0);
     for (const c of listings) {
       const q = decodeURIComponent(c.url);
-      expect(q).toContain("'SHARED' in parents");
-      expect(q).toContain("'me' in owners");
+      expect(q).not.toContain("'me' in owners");
+      expect(q.includes("'SHARED' in parents") || q.includes("'d1' in parents")).toBe(true);
     }
 
-    const deleted = calls.filter(c => c.method === 'DELETE').map(c => c.url.split('/').pop().split('?')[0]);
-    expect(deleted.sort()).toEqual(['fA', 'fB']);
+    // Tiap item dihapus dengan token akun pemiliknya; folder terakhir.
+    const deletes = calls.filter(c => c.method === 'DELETE').map(c => ({
+      id: c.url.split('/').pop().split('?')[0],
+      owner: c.auth.includes('access-A') ? 'A' : c.auth.includes('access-B') ? 'B' : null
+    }));
+    expect(deletes.length).toBe(4);
+    // Semua file dulu (dari yang terdalam), folder dihapus terakhir.
+    expect(deletes.slice(0, 3).map(d => d.id).sort()).toEqual(['fA', 'fB', 'fN']);
+    expect(deletes.slice(0, 3).map(d => d.owner).sort()).toEqual(['A', 'B', 'B']);
+    expect(deletes[3]).toEqual({ id: 'd1', owner: 'A' });
   } finally {
     globalThis.fetch = realFetch;
   }

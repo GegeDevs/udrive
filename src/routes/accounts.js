@@ -139,9 +139,8 @@ accounts.post('/clean-all', async (c) => {
     return c.json({ error: 'Invalid confirmation' }, 400);
   }
 
-  // Scope is based on who owns the shared folder:
-  // - the owner account only has the files INSIDE the shared folder deleted
-  // - every other account has ALL of its files deleted
+  // Hanya isi Shared Folder yang dihapus. Tiap file/folder dihapus memakai akun
+  // pemiliknya sendiri, jadi file tetap utuh kepemilikannya sampai terhapus.
   const sharedFolderId = (await getSharedFolderId(db, user))?.trim();
   if (!sharedFolderId) {
     return c.json({ error: 'Shared folder ID is not set. Configure it in Settings first.' }, 400);
@@ -169,17 +168,12 @@ accounts.post('/clean-all', async (c) => {
   const allErrors = [];
   const accountsDetail = [];
 
-  // Setiap akun hanya membersihkan isi Shared Folder miliknya sendiri; file di
-  // luar folder bersama tidak pernah disentuh.
-  const cleanAccount = async (acc) => {
-    const result = await cleanSharedFolderContents(c.env, db, acc.id, sharedFolderId, shareFolderId);
-    // Refresh storage quota
+  const refreshQuota = async (acc) => {
     try {
       const quota = await getStorageQuota(c.env, db, acc.id);
       await db.prepare("UPDATE accounts SET storage_limit = ?, storage_used = ?, file_count = ?, updated_at = datetime('now') WHERE id = ?")
         .bind(quota.limit, quota.used, quota.fileCount, acc.id).run();
     } catch {}
-    return result;
   };
 
   const record = (acc, result) => {
@@ -195,19 +189,22 @@ accounts.post('/clean-all', async (c) => {
     accountsDetail.push({ accountId: acc.id, email: acc.email, mode: 'shared-folder-only', deleted: 0, failed: 1 });
   };
 
-  // Semua akun diproses paralel (batas konkurensi dari settings). Tiap akun
-  // hanya menyentuh item miliknya di dalam folder bersama.
-  const results = await mapWithConcurrency(accounts, await getConcurrencyLimit(db), async (acc) => {
+  // Sekali telusur saja: service menghapus tiap item dengan akun pemiliknya.
+  // Akun pemilik folder bersama dipakai untuk melisting (dia melihat seluruh
+  // isi folder), cadangan akun pertama kalau pemilik tak terdeteksi.
+  const lister = ownerAccountId
+    ? accounts.find(a => a.id === ownerAccountId) || accounts[0]
+    : accounts[0];
+  if (lister) {
     try {
-      return { acc, ok: true, result: await cleanAccount(acc) };
+      record(lister, await cleanSharedFolderContents(c.env, db, lister.id, sharedFolderId, shareFolderId));
     } catch (e) {
-      return { acc, ok: false, error: e.message };
+      recordError(lister, e.message);
     }
-  });
-  for (const r of results) {
-    if (r.ok) record(r.acc, r.result);
-    else recordError(r.acc, r.error);
   }
+
+  // Kuota tiap akun di-refresh paralel (batas konkurensi dari settings).
+  await mapWithConcurrency(accounts, await getConcurrencyLimit(db), refreshQuota);
 
   await logActivity(db, user.id, user.username, 'clean_all', `owner: ${ownerAcc?.email || 'unknown'}, ${totalDeleted} deleted, ${totalFailed} failed`);
 

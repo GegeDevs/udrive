@@ -2,6 +2,7 @@ import { refreshTokenIfNeeded } from './token-manager.js';
 import { scoped } from '../middleware/auth.js';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 
 async function getAuthHeaders(env, db, accountId) {
@@ -365,51 +366,82 @@ export async function findSharedFolderOwner(env, db, folderId, user = null) {
   return results.find(id => id !== null) ?? null;
 }
 
-// Delete only the files this account owns inside the shared folder (direct
-// children, including trashed ones). The shared folder itself is kept —
-// deleting a child folder removes everything nested inside it. Every account
-// runs this with its own token, and `'me' in owners` splits the children so
-// each file is deleted only by the account that owns it. When excludeFolderId
-// is set (the File Share folder), that folder and anything directly inside it
-// is kept too.
+// Delete everything inside the shared folder (recursively, including trashed
+// items). Each item is deleted with the token of the account that owns it, so
+// files stay owner-deleted instead of being removed by one account. The shared
+// folder itself is kept. When excludeFolderId is set (the File Share folder),
+// that folder and everything inside it is kept.
 export async function cleanSharedFolderContents(env, db, accountId, folderId, excludeFolderId) {
-  const headers = await getAuthHeaders(env, db, accountId);
+  const listHeaders = await getAuthHeaders(env, db, accountId);
+  const errors = [];
   let deleted = 0;
   let failed = 0;
-  const errors = [];
 
-  const children = [];
-  for (const trashed of [false, true]) {
-    let pageToken = null;
-    do {
-      const q = encodeURIComponent(`'${folderId}' in parents and trashed = ${trashed} and 'me' in owners`);
-      const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,parents)');
-      let url = `${DRIVE_API}/files?q=${q}&fields=${fields}&pageSize=1000`;
-      if (pageToken) url += `&pageToken=${pageToken}`;
+  // email -> akun, supaya tiap item dihapus dengan token pemiliknya.
+  const { results: accounts } = await db.prepare('SELECT id, email FROM accounts').all();
+  const byEmail = new Map(accounts.map(a => [String(a.email || '').toLowerCase(), a.id]));
+  const headersByAccount = new Map([[accountId, listHeaders]]);
+  const headersFor = async (id) => {
+    if (!headersByAccount.has(id)) headersByAccount.set(id, await getAuthHeaders(env, db, id));
+    return headersByAccount.get(id);
+  };
 
-      const res = await fetch(url, { headers });
-      if (!res.ok) {
-        errors.push({ accountId, error: `List failed: ${res.status}` });
-        break;
+  // 1) Telusuri pohon folder bersama; kedalaman dipakai untuk urutan hapus.
+  const items = [];
+  let frontier = [{ id: folderId, level: 0 }];
+  while (frontier.length) {
+    const next = [];
+    for (const node of frontier) {
+      for (const trashed of [false, true]) {
+        let pageToken = null;
+        do {
+          const q = encodeURIComponent(`'${node.id}' in parents and trashed = ${trashed}`);
+          const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,parents,owners(emailAddress))');
+          let url = `${DRIVE_API}/files?q=${q}&fields=${fields}&pageSize=1000`;
+          if (pageToken) url += `&pageToken=${pageToken}`;
+
+          const res = await fetch(url, { headers: listHeaders });
+          if (!res.ok) {
+            errors.push({ accountId, error: `List failed: ${res.status}` });
+            break;
+          }
+          const data = await res.json();
+          for (const f of data.files || []) {
+            // Folder File Share beserta isinya tidak disentuh.
+            if (excludeFolderId && (f.id === excludeFolderId || (f.parents || []).includes(excludeFolderId))) continue;
+            items.push({ ...f, level: node.level + 1 });
+            if (f.mimeType === FOLDER_MIME) next.push({ id: f.id, level: node.level + 1 });
+          }
+          pageToken = data.nextPageToken;
+        } while (pageToken);
       }
-      const data = await res.json();
-      if (data.files) children.push(...data.files);
-      pageToken = data.nextPageToken;
-    } while (pageToken);
+    }
+    frontier = next;
   }
 
-  for (const file of children) {
-    // Keep the File Share folder itself and anything directly inside it.
-    if (excludeFolderId && (file.id === excludeFolderId || (file.parents || []).includes(excludeFolderId))) {
-      continue;
+  // 2) File dulu, lalu folder dari yang terdalam.
+  const isFolder = (f) => f.mimeType === FOLDER_MIME;
+  const order = [...items].sort((a, b) => (Number(isFolder(a)) - Number(isFolder(b))) || (b.level - a.level));
+
+  for (const item of order) {
+    const ownerEmail = String(item.owners?.[0]?.emailAddress || '').toLowerCase();
+    let ownerId = byEmail.get(ownerEmail) || null;
+    if (!ownerId) {
+      const row = await db.prepare('SELECT account_id FROM file_owners WHERE file_id = ?').bind(item.id).first();
+      ownerId = row?.account_id || accountId;
     }
-    const res = await fetch(`${DRIVE_API}/files/${file.id}`, { method: 'DELETE', headers });
-    if (res.ok || res.status === 404) {
-      deleted++;
-      await db.prepare('DELETE FROM file_owners WHERE file_id = ?').bind(file.id).run();
-    } else {
+    try {
+      const res = await fetch(`${DRIVE_API}/files/${item.id}`, { method: 'DELETE', headers: await headersFor(ownerId) });
+      if (res.ok || res.status === 404) {
+        deleted++;
+        await db.prepare('DELETE FROM file_owners WHERE file_id = ?').bind(item.id).run();
+      } else {
+        failed++;
+        errors.push({ accountId: ownerId, fileId: item.id, error: `${res.status}` });
+      }
+    } catch (e) {
       failed++;
-      errors.push({ accountId, fileId: file.id, error: `${res.status}` });
+      errors.push({ accountId: ownerId, fileId: item.id, error: e.message });
     }
   }
 
