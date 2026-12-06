@@ -7,7 +7,7 @@ import { uploadDroppedEntries } from '../components/drop-upload.js';
 import { addToUploadQueue, onUploadComplete, downloadBackground, downloadViaBrowser, addTransferOwnership } from '../components/transfer-panel.js';
 import { renderSidebar } from '../components/sidebar.js';
 import { hasPermission } from '../auth-state.js';
-import { setDriveScope } from '../drive-scope.js';
+import { setDriveScope, withScope } from '../drive-scope.js';
 import { formatDateTime } from '../time-utils.js';
 import { escapeHtml, isTextType, isPreviewable, beautyKind, highlightCode, renderCsv, prettyJson, highlightJson, renderMarkdown } from '../lib/beautify.js';
 
@@ -161,12 +161,12 @@ function openPreview(fileId, name, mimeType, startInEdit = false) {
             <span class="text-xs text-white">Loading…</span>
           </div>
         </div>
-        <img id="preview-image" src="/api/files/${fileId}/preview" alt="${escapeAttr(name)}" class="w-full h-full object-contain">
+        <img id="preview-image" src="${withScope(`/api/files/${fileId}/preview`)}" alt="${escapeAttr(name)}" class="w-full h-full object-contain">
       </div>`;
   } else if (mimeType.startsWith('video/')) {
-    contentHtml = `<video src="/api/files/${fileId}/preview" controls preload="metadata" class="w-full h-full object-contain"></video>`;
+    contentHtml = `<video src="${withScope(`/api/files/${fileId}/preview`)}" controls preload="metadata" class="w-full h-full object-contain"></video>`;
   } else if (mimeType === 'application/pdf') {
-    contentHtml = `<iframe src="/api/files/${fileId}/preview" title="${escapeAttr(name)}" class="w-full h-full border-0 bg-white"></iframe>`;
+    contentHtml = `<iframe src="${withScope(`/api/files/${fileId}/preview`)}" title="${escapeAttr(name)}" class="w-full h-full border-0 bg-white"></iframe>`;
   } else if (text) {
     contentHtml = `
       <div class="bg-white dark:bg-gray-800 w-full h-full relative">
@@ -232,7 +232,7 @@ function openPreview(fileId, name, mimeType, startInEdit = false) {
     const img = modal.querySelector('#preview-image');
     const loading = modal.querySelector('#preview-image-loading');
     if (img) {
-      img.src = `/api/files/${newFileId}/preview?t=${Date.now()}`;
+      img.src = withScope(`/api/files/${newFileId}/preview?t=${Date.now()}`);
       img.alt = escapeAttr(item.name);
       img.style.opacity = '0.4';
       if (loading) loading.classList.remove('hidden');
@@ -326,7 +326,7 @@ function openPreview(fileId, name, mimeType, startInEdit = false) {
 
     area.readOnly = true;
 
-    fetch(`/api/files/${fileId}/preview`)
+    fetch(withScope(`/api/files/${fileId}/preview`))
       .then(res => {
         if (!res.ok) throw new Error('Failed to load file');
         return res.text();
@@ -780,7 +780,7 @@ function loadThumbnail(container, fileId) {
     // Keep placeholder icon on failure
   };
 
-  img.src = `/api/files/${fileId}/thumbnail?size=200`;
+  img.src = withScope(`/api/files/${fileId}/thumbnail?size=200`);
 }
 
 let lastClickedIndex = -1;
@@ -1326,7 +1326,6 @@ export function renderFilesPage() {
               <span class="material-icons-outlined absolute left-3 top-1/2 -translate-y-1/2 text-lg text-gray-400 pointer-events-none">search</span>
               <input id="file-search" type="search" placeholder="Search in My Drive"
                 class="w-40 sm:w-56 lg:w-72 pl-10 pr-4 py-2 text-sm rounded-full bg-gray-100 dark:bg-gray-800 border border-transparent focus:outline-none focus:bg-white dark:focus:bg-gray-900 focus:border-blue-500">
-            </div>
             </div>`}
             <div class="flex items-center border border-gray-300 dark:border-gray-600 rounded-full overflow-hidden shrink-0">
               <button id="btn-view-list" class="btn-chip ${viewMode === 'list' ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-500 text-blue-600 dark:text-blue-400' : 'hover:bg-gray-50 dark:hover:bg-gray-800'}" title="List view">

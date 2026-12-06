@@ -145,6 +145,11 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
     expect(r.data.map(f => f.id)).not.toContain('SHARE');
     expect(decodeURIComponent(calls.at(-1).url)).toContain("'SHARED' in parents");
 
+    // Pratinjau (dan thumbnail) memakai akun Root Drive lewat petunjuk ?accountId=.
+    r = await req('GET', `/api/files/B1/preview?accountId=${accB}`, { cookie: cRoot });
+    expect(r.status).toBe(200);
+    expect(calls.at(-1).auth).toBe('Bearer tok-b');
+
     // Unggahan Root Drive mendarat di akun yang dipilih, tanpa cek share folder.
     const form = new FormData();
     form.append('file', new Blob(['hello'], { type: 'text/plain' }), 'baru.txt');
