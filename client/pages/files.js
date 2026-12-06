@@ -232,7 +232,8 @@ function openPreview(fileId, name, mimeType, startInEdit = false) {
     const img = modal.querySelector('#preview-image');
     const loading = modal.querySelector('#preview-image-loading');
     if (img) {
-      img.src = withScope(`/api/files/${newFileId}/preview?t=${Date.now()}`);
+      // URL polos: file yang sama dipakai dari cache, file lain beda URL.
+      img.src = withScope(`/api/files/${newFileId}/preview`);
       img.alt = escapeAttr(item.name);
       img.style.opacity = '0.4';
       if (loading) loading.classList.remove('hidden');
