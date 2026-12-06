@@ -62,6 +62,32 @@ function updatePasteButton() {
   }
 }
 
+// Item yang sedang di-drag di dalam halaman (file dari OS tak mengisi ini).
+let draggingIds = null;
+
+// Pindahkan item ke folder tujuan lewat API move yang sama dengan Cut > Paste.
+async function moveIntoFolder(ids, targetFolderId) {
+  const current = getQueryParams().get('folderId');
+  const oldParentId = current && current !== 'root' ? current : undefined;
+  let moved = 0;
+  for (const id of ids) {
+    try {
+      await api(`/api/files/${id}/move`, {
+        method: 'POST',
+        body: JSON.stringify({ newParentId: targetFolderId, oldParentId })
+      });
+      moved++;
+    } catch (err) {
+      showToast(`Failed: ${err.message}`, 'error');
+    }
+  }
+  if (moved) showToast(`${moved} item(s) moved`, 'success');
+  selectedFiles.clear();
+  updateSelectionUI();
+  loadFiles(current);
+  renderSidebar();
+}
+
 async function pasteFiles() {
   if (clipboard.files.length === 0) return;
 
@@ -772,6 +798,7 @@ function loadThumbnail(container, fileId) {
   const img = new Image();
   img.className = 'w-full h-full object-cover';
   img.decoding = 'async';
+  img.draggable = false; // drag dimulai dari kartu, bukan dari gambarnya
 
   img.onload = () => {
     container.innerHTML = '';
@@ -812,6 +839,41 @@ function bindFileEvents(container) {
         openPreview(id, name, mime);
       }
     });
+
+    // Drag & drop antar folder. Saat baris yang di-drag ikut terseleksi, seluruh
+    // seleksi ikut pindah.
+    if (hasPermission('drive:move')) {
+      row.draggable = true;
+      row.addEventListener('dragstart', (e) => {
+        draggingIds = selectedFiles.has(row.dataset.id) ? [...selectedFiles] : [row.dataset.id];
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', draggingIds.join(','));
+      });
+      row.addEventListener('dragend', () => { draggingIds = null; });
+    }
+
+    if (row.dataset.mime === 'application/vnd.google-apps.folder') {
+      row.addEventListener('dragover', (e) => {
+        if (!draggingIds) return; // file dari OS: biarkan drop zone yang menangani
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'move';
+        row.classList.add('ring-2', 'ring-blue-400', 'ring-inset');
+      });
+      row.addEventListener('dragleave', () => {
+        row.classList.remove('ring-2', 'ring-blue-400', 'ring-inset');
+      });
+      row.addEventListener('drop', async (e) => {
+        if (!draggingIds) return;
+        e.preventDefault();
+        e.stopPropagation();
+        row.classList.remove('ring-2', 'ring-blue-400', 'ring-inset');
+        // Folder tak bisa dipindah ke dalam dirinya sendiri.
+        const ids = draggingIds.filter((id) => id !== row.dataset.id);
+        draggingIds = null;
+        if (ids.length) await moveIntoFolder(ids, row.dataset.id);
+      });
+    }
 
     // Long press for touch devices
     row.addEventListener('touchstart', (e) => {
@@ -1556,7 +1618,7 @@ export function renderFilesPage() {
   const overTableHead = (e) => !!e.target.closest('thead');
   dropZone.addEventListener('dragover', (e) => {
     e.preventDefault();
-    if (overTableHead(e)) {
+    if (draggingIds || overTableHead(e)) {
       dropZone.classList.remove('ring-2', 'ring-blue-400', 'ring-inset');
       return;
     }
@@ -1568,7 +1630,7 @@ export function renderFilesPage() {
   dropZone.addEventListener('drop', async (e) => {
     e.preventDefault();
     dropZone.classList.remove('ring-2', 'ring-blue-400', 'ring-inset');
-    if (overTableHead(e)) return;
+    if (draggingIds || overTableHead(e)) return;
 
     // Read synchronously: Chrome clears dataTransfer after the first await.
     const items = [...e.dataTransfer.items].filter(i => i.kind === 'file');
