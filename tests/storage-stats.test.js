@@ -138,4 +138,55 @@ test('statistik storage: total, scoping pemilik, dan izin storage:view', async (
   expect(r.status).toBe(200);
   expect(r.data.accounts.map(a => a.email)).toEqual(['••••••••', '••••••••']);
   expect(r.data.totals.accounts).toBe(2); // ikut pemilik induknya (root), bukan tier2
+
+  // --- 10 ekstensi terbanyak: pindai pohon folder (Drive di-mock) ---
+  await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'ROOT')")
+    .bind(`shared_folder_id:${rootId}`).run();
+
+  const tree = {
+    ROOT: [
+      { id: 'f1', name: 'Soal UTS.PDF', mimeType: 'application/pdf' },
+      { id: 'f2', name: 'laporan.pdf', mimeType: 'application/pdf' },
+      { id: 'f3', name: 'Dokumen', mimeType: 'application/vnd.google-apps.document' },
+      { id: 'f4', name: 'catatan', mimeType: 'text/plain' },
+      { id: 'd1', name: 'Sub', mimeType: 'application/vnd.google-apps.folder' }
+    ],
+    d1: [
+      { id: 'f5', name: 'banner.JPG', mimeType: 'image/jpeg' },
+      { id: 'f6', name: 'final.pdf', mimeType: 'application/pdf' },
+      { id: 'f7', name: 'arsip.tar.gz', mimeType: 'application/gzip' }
+    ]
+  };
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const q = decodeURIComponent(String(url));
+    const parent = q.match(/'([^']+)' in parents/)?.[1];
+    return { ok: true, json: async () => ({ files: tree[parent] || [] }) };
+  };
+
+  try {
+    r = await req('POST', '/api/storage/extensions/scan', { cookie: cRoot });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  expect(r.status).toBe(200);
+  expect(r.data.files).toBe(7);
+  expect(r.data.folders).toBe(2);
+  expect(r.data.truncated).toBe(false);
+  expect(r.data.top).toEqual([
+    { ext: 'pdf', count: 3 },
+    { ext: '(tanpa ekstensi)', count: 1 },
+    { ext: 'gdoc', count: 1 },
+    { ext: 'gz', count: 1 },
+    { ext: 'jpg', count: 1 }
+  ]);
+
+  // Hasil pindai di-cache per pemilik: Tier 2 tidak melihat hasil root.
+  r = await req('GET', '/api/storage/extensions', { cookie: cRoot, });
+  expect(r.data.cached).toBe(true);
+  expect(r.data.top[0]).toEqual({ ext: 'pdf', count: 3 });
+  expect((await req('GET', '/api/storage/extensions', { cookie: cTier2 })).data.scanned_at).toBe(null);
+  expect((await req('GET', '/api/storage/extensions', { cookie: cNoView })).status).toBe(403);
 });

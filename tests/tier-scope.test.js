@@ -78,6 +78,8 @@ async function addAccount(ownerId, email, isPrimary) {
   ).bind(email, email, 'access', 'refresh', Date.now() + 3600000, isPrimary ? 1 : 0, ownerId).run();
 }
 
+// Timeout dinaikkan: tes ini melakukan panggilan jaringan nyata ke Google
+// (yang gagal 401), jadi bisa lewat batas default 5s saat suite penuh.
 test('hierarki master: tiap master punya database drive sendiri', async () => {
   // 1. Setup Tier 1
   let r = await req('POST', '/api/users/setup', { body: { username: 'tier1', password: 'secret1' } });
@@ -567,4 +569,4 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(r.status).toBe(200);
   const cap3 = (await db.prepare('SELECT id FROM users WHERE username = ?').bind('slave_cap3').first()).id;
   expect(await permsOf(cap3)).toEqual(['share:view']);
-});
+}, 30000);

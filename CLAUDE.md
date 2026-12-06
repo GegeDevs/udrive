@@ -46,7 +46,7 @@ Production: access via `localhost:3000`.
 - `src/routes/share.js` — Public file share routes and admin share management
 - `src/routes/api-keys.js` — API key management (CRUD, settings)
 - `src/routes/api-v1.js` — Public API endpoints (auth via API key, rate limited)
-- `src/routes/storage.js` — Statistik My Drive (`GET /api/storage/stats`): total kuota/pemakaian/file dari DB + rincian per akun, disaring `scoped(user)`; izin `storage:view`
+- `src/routes/storage.js` — Statistik My Drive: `GET /api/storage/stats` (total kuota/pemakaian/file dari DB + rincian per akun, disaring `scoped(user)`) dan `GET /api/storage/extensions` + `POST /api/storage/extensions/scan` (pindai pohon folder bersama, hitung 10 ekstensi terbanyak; hasil di-cache 10 menit per pemilik). Izin `storage:view`
 - `src/routes/ai.js` — AI chat: OpenAI-compatible tool-calling loop over the Drive services (`/api/ai/chat`, `/execute`, `/config`, `/history` + `/history/sessions/:id/messages`), tools gated by the caller's drive permissions; hasil pencarian/daftar disertai link UDrive (`#/?folderId=<id>`) yang dibuka di tab sama. Riwayat = sesi append-only (`ai_chat_sessions` + `ai_messages.session_id/client_id`); percakapan dimiliki client, server hanya menyimpan salinan
 
 **Frontend** (`client/`): Vanilla JS SPA built with Vite + TailwindCSS v4.
@@ -59,7 +59,7 @@ Production: access via `localhost:3000`.
 - `client/pages/accounts.js` — Account cards (colored grid), rclone import/export, color picker
 - `client/pages/settings.js` — Shared folder ID, theme, timezone, time format, keep-alive, logging toggles, download speed, database download/upload, logout
 - `client/pages/trash.js` — Trashed files from all accounts
-- `client/pages/storage.js` — Storage stats: kartu total kuota/terpakai/tersedia/jumlah file + pemakaian per akun
+- `client/pages/storage.js` — Storage stats: kartu total kuota/terpakai/tersedia/jumlah file, pie chart pemakaian per akun (warna dari kartu akun), dan blok 10 ekstensi terbanyak (tombol Pindai sekarang / Pindai ulang)
 - `client/pages/users.js` — User management (master only): collapsible permission groups per page; aksi per kartu (slave: izin, timeout, rename, sandi, disable/enable, hapus; master: izin (baca-saja, server tolak simpan), rename, sandi, disable/enable, hapus — Tier 1 tak bisa dihapus/disable, tak bisa disable diri sendiri)
 - `client/pages/activity.js` — Activity log viewer with filters
 - `client/pages/logs.js` — System log viewer with filters
