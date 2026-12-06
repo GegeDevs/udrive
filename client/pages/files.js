@@ -99,6 +99,8 @@ async function pasteFiles() {
 }
 
 // Mode Root Drive (#/root-drive): kelola isi satu akun di luar Shared Folder.
+const ROOT_ACCOUNT_KEY = 'udrive-root-account';
+
 function rootDriveMode() {
   return window.location.hash.startsWith('#/root-drive');
 }
@@ -1401,11 +1403,18 @@ export function renderFilesPage() {
       sel.innerHTML = accounts
         .map(a => `<option value="${a.id}" ${String(a.id) === rootDriveAccountId() ? 'selected' : ''}>${escapeHtml(a.display_name || a.email)}</option>`)
         .join('');
-      sel.onchange = () => { window.location.hash = `#/root-drive?accountId=${sel.value}`; };
-      if (!rootDriveAccountId() && accounts[0]) {
-        // Belum ada akun di URL: pin akun pertama (primary) supaya URL, daftar,
-        // dan cakupan operasi menunjuk akun yang sama.
-        window.location.hash = `#/root-drive?accountId=${accounts[0].id}`;
+      sel.onchange = () => {
+        localStorage.setItem(ROOT_ACCOUNT_KEY, sel.value);
+        window.location.hash = `#/root-drive?accountId=${sel.value}`;
+      };
+      const remembered = localStorage.getItem(ROOT_ACCOUNT_KEY);
+      const active = rootDriveAccountId();
+      if (active) {
+        localStorage.setItem(ROOT_ACCOUNT_KEY, active);
+      } else if (accounts.length) {
+        // Tanpa akun di URL: buka akun yang terakhir dikelola, cadangan akun pertama.
+        const pick = accounts.some(a => String(a.id) === remembered) ? remembered : accounts[0].id;
+        window.location.hash = `#/root-drive?accountId=${pick}`;
       }
     }).catch(err => {
       const container = main.querySelector('.file-list-container');
