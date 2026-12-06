@@ -152,7 +152,7 @@ sharePublic.post('/upload', async (c) => {
 
   const password = formData.get('password') || null;
 
-  const account = await selectShareAccount(db, file.size);
+  const account = await selectShareAccount(c.env, db, file.size);
   if (!account) {
     return c.json({ error: 'No storage space available' }, 507);
   }

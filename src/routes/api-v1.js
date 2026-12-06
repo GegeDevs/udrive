@@ -120,7 +120,7 @@ apiv1.post('/files/upload', async (c) => {
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
   const buffer = await file.arrayBuffer();
-  const account = await selectAccount(db, buffer.byteLength, u);
+  const account = await selectAccount(c.env, db, buffer.byteLength, u);
   if (!account) return c.json({ error: 'Insufficient storage' }, 507);
 
   // Ensure the selected account has access to the shared folder

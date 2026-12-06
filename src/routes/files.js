@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { requireAuth, requirePermission } from '../middleware/auth.js';
-import { selectAccount } from '../services/account-selector.js';
+import { selectAccount, refreshAccountQuota } from '../services/account-selector.js';
 import { scoped } from '../middleware/auth.js';
 import { getSharedFolderId as sharedFolderId } from '../services/shared-folder.js';
 import { logActivity, logSystem } from '../services/logger.js';
@@ -453,10 +453,15 @@ files.post('/upload', async (c) => {
   const hint = await opAccountId(c, db, user);
   const account = hint
     ? await db.prepare(scoped(user, 'SELECT id, email, storage_limit, storage_used FROM accounts WHERE id = ?')).bind(hint).first()
-    : await selectAccount(db, buffer.byteLength, user);
+    : await selectAccount(c.env, db, buffer.byteLength, user);
   if (!account) return c.json({ error: 'Insufficient storage across all accounts' }, 507);
-  if (hint && (account.storage_limit - account.storage_used) < buffer.byteLength) {
-    return c.json({ error: `Not enough space on ${account.email}` }, 507);
+  // Akun pilihan pengguna (Root Drive) tetap dicek live: kuota Google bisa
+  // berubah sejak data terakhir disimpan.
+  if (hint) {
+    const { limit, used } = await refreshAccountQuota(c.env, db, account);
+    if (limit - used < buffer.byteLength) {
+      return c.json({ error: `Not enough space on ${account.email}` }, 507);
+    }
   }
 
   // Unggahan Root Drive mendarat di drive akun itu sendiri, tak perlu share.
