@@ -52,6 +52,7 @@ export function renderStoragePage() {
   }
 
   // Pie chart pemakaian per akun: satu iris per akun, warna dari kartu akun.
+  // Nama akun muncul sebagai tooltip bawaan saat kursor di atas iris tersebut.
   function pieChart(accounts, totalUsed) {
     const radius = 60;
     const circumference = 2 * Math.PI * radius;
@@ -61,7 +62,9 @@ export function renderStoragePage() {
       .filter(acc => (acc.storage_used || 0) > 0)
       .map(acc => {
         const length = totalUsed > 0 ? (acc.storage_used / totalUsed) * circumference : 0;
-        const slice = `<circle cx="80" cy="80" r="${radius}" fill="none" stroke="${acc.card_color || '#9CA3AF'}" stroke-width="22" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-cum}"></circle>`;
+        const share = totalUsed > 0 ? ((acc.storage_used / totalUsed) * 100).toFixed(1) : '0.0';
+        const title = `${acc.display_name || acc.email} — ${formatStorage(acc.storage_used || 0)} (${share}%)`;
+        const slice = `<circle cx="80" cy="80" r="${radius}" fill="none" stroke="${acc.card_color || '#9CA3AF'}" stroke-width="22" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-cum}"><title>${escapeHtml(title)}</title></circle>`;
         cum += length;
         return slice;
       }).join('');
