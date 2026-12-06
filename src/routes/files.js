@@ -449,8 +449,9 @@ files.post('/upload', async (c) => {
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
   const buffer = await file.arrayBuffer();
-  // Root Drive: unggah ke akun yang dipilih (petunjuk ?accountId=), bukan acak.
-  const hint = await opAccountId(c, db, user);
+  // Hanya Root Drive yang memilih akun sendiri (?accountId=). Di My Drive akun
+  // ditentukan otomatis: primary dan pemilik Shared Folder tidak pernah dipakai.
+  const hint = c.req.query('accountId') ? await opAccountId(c, db, user) : null;
   const account = hint
     ? await db.prepare(scoped(user, 'SELECT id, email, storage_limit, storage_used FROM accounts WHERE id = ?')).bind(hint).first()
     : await selectAccount(c.env, db, buffer.byteLength, user);

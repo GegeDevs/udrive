@@ -1,5 +1,5 @@
 import { refreshTokenIfNeeded } from './token-manager.js';
-import { scoped } from '../middleware/auth.js';
+import { scoped, driveOwnerId } from '../middleware/auth.js';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
@@ -367,6 +367,42 @@ export async function findSharedFolderOwner(env, db, folderId, user = null) {
   });
   const results = await Promise.all(checks);
   return results.find(id => id !== null) ?? null;
+}
+
+// Akun pemilik folder bersama (folder ada di drive-nya) — dipakai untuk
+// mengecualikannya dari upload. Hasilnya di-cache sebentar karena ownership
+// folder jarang berubah dan panggilan ini butuh request ke Drive.
+const ownerCache = new Map();
+const OWNER_TTL = 10 * 60 * 1000;
+
+export async function sharedFolderOwnerAccountId(env, db, folderId, user = null) {
+  if (!folderId) return null;
+  // Kunci cache per pemilik database drive: folder id yang sama tak boleh
+  // tercampur antar master, dan id akun hanya valid di DB-nya sendiri.
+  const cacheKey = `${driveOwnerId(user) ?? 'root'}:${folderId}`;
+  const hit = ownerCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < OWNER_TTL) return hit.id;
+
+  let id = null;
+  // Coba lewat token akun primary dulu (1 request); kalau gagal, telusuri semua akun.
+  const primary = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
+  if (primary) {
+    try {
+      const headers = await getAuthHeaders(env, db, primary.id);
+      const url = `${DRIVE_API}/files/${encodeURIComponent(folderId)}?fields=owners(emailAddress)&supportsAllDrives=true`;
+      const res = await fetch(url, { headers });
+      const ownerEmail = res.ok ? (await res.json()).owners?.[0]?.emailAddress : null;
+      if (ownerEmail) {
+        const acc = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE lower(email) = ?'))
+          .bind(String(ownerEmail).toLowerCase()).first();
+        if (acc) id = acc.id;
+      }
+    } catch {}
+  }
+  if (id == null) id = await findSharedFolderOwner(env, db, folderId, user);
+
+  if (id != null) ownerCache.set(cacheKey, { at: Date.now(), id });
+  return id;
 }
 
 // Delete everything inside the shared folder (recursively, including trashed

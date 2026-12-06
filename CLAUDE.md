@@ -86,6 +86,7 @@ Production: access via `localhost:3000`.
 - Cloudflare Turnstile is optional bot protection for sharing, not a deployment target.
 - TailwindCSS v4 dark mode: `@custom-variant dark (&:where(.dark, .dark *))` for class-based toggle.
 - Vite proxy uses trailing slash (`/api/`, `/auth/`, `/dlink/`, `/share/`) to avoid matching files like `api.js`.
+- Upload akun: My Drive memilih akun otomatis dengan sisa ruang live dari Drive, mengecualikan akun primary dan pemilik Shared Folder (keduanya hanya untuk membuat folder). Root Drive (`?accountId=`) tetap memakai akun yang dipilih.
 - Transfer panel is global (persists across page navigation).
 - Multi-select: Ctrl+Click (toggle), Shift+Click (range), long-press (mobile).
 - `.btn-secondary` uses `@apply flex` which overrides `hidden` — use element replacement instead of class toggle.
