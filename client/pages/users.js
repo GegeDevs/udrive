@@ -34,6 +34,14 @@ const PERMISSION_GROUPS = [
     ]
   },
   {
+    key: 'storage',
+    label: 'Storage Page',
+    icon: 'pie_chart',
+    permissions: [
+      { key: 'storage:view', label: 'View Storage Stats' }
+    ]
+  },
+  {
     key: 'accounts',
     label: 'Accounts Page',
     icon: 'people',

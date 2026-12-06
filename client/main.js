@@ -15,6 +15,7 @@ import { renderActivityPage } from './pages/activity.js';
 import { renderLogsPage } from './pages/logs.js';
 import { renderTransferPage } from './pages/transfer.js';
 import { renderProgressPage } from './pages/progress.js';
+import { renderStoragePage } from './pages/storage.js';
 import { renderApiAccessPage } from './pages/api-access.js';
 import { renderApiDocsPage } from './pages/api-docs.js';
 import { renderSharePublicPage } from './pages/share-public.js';
@@ -119,6 +120,10 @@ async function initApp() {
     registerRoute('/progress', () => {
       return renderProgressPage();
     });
+    registerRoute('/storage', () => {
+      if (!hasPageAccess('storage')) { navigate('/'); return; }
+      renderStoragePage();
+    });
     registerRoute('/api-access', () => {
       if (!hasPermission('admin:manage_api') || !canUseFeature('api-access')) { navigate('/'); return; }
       renderApiAccessPage();
@@ -150,6 +155,7 @@ function initMobileNav() {
     let visible = true;
     if (path === '/' && !hasPageAccess('drive')) visible = false;
     if (path === '/trash' && !hasPageAccess('trash')) visible = false;
+    if (path === '/storage' && !hasPageAccess('storage')) visible = false;
     if (path === '/accounts' && !hasPageAccess('accounts')) visible = false;
     if (path === '/settings' && !hasPageAccess('settings')) visible = false;
     if (path === '/users' && !hasPermission('admin:view_users')) visible = false;

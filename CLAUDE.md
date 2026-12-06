@@ -46,11 +46,12 @@ Production: access via `localhost:3000`.
 - `src/routes/share.js` — Public file share routes and admin share management
 - `src/routes/api-keys.js` — API key management (CRUD, settings)
 - `src/routes/api-v1.js` — Public API endpoints (auth via API key, rate limited)
+- `src/routes/storage.js` — Statistik My Drive (`GET /api/storage/stats`): total kuota/pemakaian/file dari DB + rincian per akun, disaring `scoped(user)`; izin `storage:view`
 - `src/routes/ai.js` — AI chat: OpenAI-compatible tool-calling loop over the Drive services (`/api/ai/chat`, `/execute`, `/config`, `/history` + `/history/sessions/:id/messages`), tools gated by the caller's drive permissions; hasil pencarian/daftar disertai link UDrive (`#/?folderId=<id>`) yang dibuka di tab sama. Riwayat = sesi append-only (`ai_chat_sessions` + `ai_messages.session_id/client_id`); percakapan dimiliki client, server hanya menyimpan salinan
 
 **Frontend** (`client/`): Vanilla JS SPA built with Vite + TailwindCSS v4.
 
-- Hash-based routing (`#/`, `#/accounts`, `#/settings`, `#/trash`, `#/users`, `#/activity`, `#/logs`, `#/transfer`, `#/api-access`, `#/api-docs`, `#/file-share`, `#/login`, `#/share`)
+- Hash-based routing (`#/`, `#/accounts`, `#/settings`, `#/trash`, `#/storage`, `#/users`, `#/activity`, `#/logs`, `#/transfer`, `#/api-access`, `#/api-docs`, `#/file-share`, `#/login`, `#/share`)
 - `client/main.js` — Auth flow (check setup → login → init app), route guards using hasPageAccess()
 - `client/auth-state.js` — Shared auth state: currentUser, hasPermission, hasPageAccess, PERMISSION_GROUPS
 - `client/time-utils.js` — Shared time formatting (timezone + 12/24h from settings)
@@ -58,6 +59,7 @@ Production: access via `localhost:3000`.
 - `client/pages/accounts.js` — Account cards (colored grid), rclone import/export, color picker
 - `client/pages/settings.js` — Shared folder ID, theme, timezone, time format, keep-alive, logging toggles, download speed, database download/upload, logout
 - `client/pages/trash.js` — Trashed files from all accounts
+- `client/pages/storage.js` — Storage stats: kartu total kuota/terpakai/tersedia/jumlah file + pemakaian per akun
 - `client/pages/users.js` — User management (master only): collapsible permission groups per page; aksi per kartu (slave: izin, timeout, rename, sandi, disable/enable, hapus; master: izin (baca-saja, server tolak simpan), rename, sandi, disable/enable, hapus — Tier 1 tak bisa dihapus/disable, tak bisa disable diri sendiri)
 - `client/pages/activity.js` — Activity log viewer with filters
 - `client/pages/logs.js` — System log viewer with filters
@@ -115,6 +117,7 @@ Hierarchical, grouped per page. Page is visible if user has at least 1 permissio
 ```text
 drive: drive:view, drive:upload, drive:download_browser, drive:download_background, drive:delete, drive:rename, drive:create_folder, drive:move, drive:copy, drive:preview, drive:view_uploader, drive:transfer_owner
 trash: trash:view, trash:restore, trash:permanent_delete, trash:empty
+storage: storage:view
 accounts: accounts:view, accounts:view_email, accounts:add, accounts:remove, accounts:set_primary, accounts:refresh, accounts:import_export, accounts:color, accounts:clean_all
 settings: settings:view, settings:edit, settings:keepalive, settings:database
 admin: admin:view_users, admin:manage_users, admin:edit_permissions, admin:view_activity, admin:view_logs, admin:manage_api, admin:view_api_docs
