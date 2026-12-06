@@ -1,4 +1,5 @@
-export function showToast(message, type = 'info') {
+// duration 0 = toast menempel sampai dipanggil .remove() (dipakai progres).
+export function showToast(message, type = 'info', duration = 3000) {
   const container = document.getElementById('toast-container');
   const toast = document.createElement('div');
 
@@ -16,8 +17,12 @@ export function showToast(message, type = 'info') {
     toast.classList.remove('translate-y-2', 'opacity-0');
   });
 
-  setTimeout(() => {
-    toast.classList.add('translate-y-2', 'opacity-0');
-    setTimeout(() => toast.remove(), 300);
-  }, 3000);
+  if (duration) {
+    setTimeout(() => {
+      toast.classList.add('translate-y-2', 'opacity-0');
+      setTimeout(() => toast.remove(), 300);
+    }, duration);
+  }
+
+  return toast;
 }

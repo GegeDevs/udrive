@@ -64,27 +64,39 @@ function updatePasteButton() {
 
 // Item yang sedang di-drag di dalam halaman (file dari OS tak mengisi ini).
 let draggingIds = null;
+let moveInFlight = false; // ada proses pindah berjalan: cegah aksi ganda
 
 // Pindahkan item ke folder tujuan lewat API move yang sama dengan Cut > Paste.
 async function moveIntoFolder(ids, targetFolderId) {
+  if (moveInFlight) return; // drop kedua saat proses jalan: diabaikan
+  moveInFlight = true;
   const current = getQueryParams().get('folderId');
   const oldParentId = current && current !== 'root' ? current : undefined;
+  const progress = showToast(`Memindahkan 0/${ids.length} item...`, 'info', 0);
   let moved = 0;
-  for (const id of ids) {
-    try {
-      await api(`/api/files/${id}/move`, {
-        method: 'POST',
-        body: JSON.stringify({ newParentId: targetFolderId, oldParentId })
-      });
-      moved++;
-    } catch (err) {
-      showToast(`Failed: ${err.message}`, 'error');
+  let failed = 0;
+  try {
+    for (const id of ids) {
+      try {
+        await api(`/api/files/${id}/move`, {
+          method: 'POST',
+          body: JSON.stringify({ newParentId: targetFolderId, oldParentId })
+        });
+        moved++;
+      } catch (err) {
+        failed++;
+        showToast(`Failed: ${err.message}`, 'error');
+      }
+      progress.textContent = `Memindahkan ${moved + failed}/${ids.length} item...`;
     }
+  } finally {
+    progress.remove();
+    moveInFlight = false;
   }
-  if (moved) showToast(`${moved} item(s) moved`, 'success');
+  if (moved) showToast(`${moved} item(s) moved${failed ? `, ${failed} failed` : ''}`, failed ? 'error' : 'success');
   selectedFiles.clear();
   updateSelectionUI();
-  loadFiles(current);
+  await loadFiles(current);
   renderSidebar();
 }
 
@@ -911,6 +923,7 @@ function bindFileEvents(container) {
     if (hasPermission('drive:move')) {
       row.draggable = true;
       row.addEventListener('dragstart', (e) => {
+        if (moveInFlight) { e.preventDefault(); return; }
         draggingIds = selectedFiles.has(row.dataset.id) ? [...selectedFiles] : [row.dataset.id];
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', draggingIds.join(','));
