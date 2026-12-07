@@ -40,7 +40,7 @@ Production: access via `localhost:3000`.
 - `src/routes/files.js` — File CRUD with per-action permission checks, trash/restore, thumbnail proxy, video range requests, transfer ownership, download tokens
 - `src/routes/accounts.js` — Account management, card colors, rclone import/export
 - `src/routes/settings.js` — Key-value settings, keep-alive trigger, database export/import
-- `src/routes/users.js` — User CRUD, login/logout, permissions, session timeout, password change, ganti username (`PATCH /:id/username`), disable/enable (`PATCH /:id/status` — disable cabut sesi; login user disabled ditolak 403; tidak boleh disable diri sendiri/Tier 1)
+- `src/routes/users.js` — Users: setup, login/logout, `/me`, `GET /` (subpohon), `POST /` (hanya Tier 1; akun baru = Master Tier 2 di bawahnya), `DELETE /:id` (Tier 1 & induk berisi anak/drive ditolak), ganti sandi, ganti username (`PATCH /:id/username`), disable/enable (`PATCH /:id/status` — disable cabut sesi; login user disabled ditolak 403; tidak boleh disable diri sendiri/Tier 1), fitur per akun Tier 2 (`PUT /:id/features`)
 - `src/routes/activity.js` — Activity log listing with filters
 - `src/routes/logs.js` — System log listing with filters
 - `src/routes/share.js` — Public file share routes and admin share management
@@ -60,7 +60,7 @@ Production: access via `localhost:3000`.
 - `client/pages/settings.js` — Shared folder ID, theme, timezone, time format, keep-alive, logging toggles, download speed, database download/upload, logout
 - `client/pages/trash.js` — Trashed files from all accounts
 - `client/pages/storage.js` — Storage stats: kartu total kuota/terpakai/tersedia/jumlah file, pie chart pemakaian per akun (warna dari kartu akun), dan blok 10 ekstensi terbanyak (tombol Pindai sekarang / Pindai ulang)
-- `client/pages/users.js` — User management (master only): collapsible permission groups per page; aksi per kartu (slave: izin, timeout, rename, sandi, disable/enable, hapus; master: izin (baca-saja, server tolak simpan), rename, sandi, disable/enable, hapus — Tier 1 tak bisa dihapus/disable, tak bisa disable diri sendiri)
+- `client/pages/users.js` — Manajemen user (dua tipe saja: Master Tier 1 & Tier 2): kartu per user dengan label tier + `Full access`; aksi rename, sandi, disable/enable, hapus (Tier 1 tak bisa dihapus/disable; tak bisa disable diri sendiri); tombol `Fitur` hanya di kartu Tier 2 membuka modal fitur per akun; tombol `Add Tier 2 Master` hanya untuk Tier 1
 - `client/pages/activity.js` — Activity log viewer with filters
 - `client/pages/logs.js` — System log viewer with filters
 - `client/pages/transfer.js` — Transfer page: full list of uploads/downloads/transfers with controls
@@ -98,7 +98,7 @@ SQLite at `data/udrive.db` (native, gitignored) or `/app/data/udrive.db` in Dock
 - `accounts` — OAuth tokens, storage quota, is_primary, card_color, file_count
 - `settings` — Key-value settings
 - `file_owners` — Maps file_id to account_id
-- `users` — Username, password_hash, role (master/slave), session_timeout_hours
+- `users` — Username, password_hash, role (selalu `master`; tipe Slave dihapus), parent_id (null = Tier 1), disabled, session_timeout_hours
 - `user_permissions` — Per-user permission grants
 - `sessions` — Session tokens with expiry
 - `ai_chat_sessions` — Chat sessions per user (title, updated_at, soft delete)
@@ -125,16 +125,16 @@ admin: admin:view_users, admin:manage_users, admin:edit_permissions, admin:view_
 share: share:view, share:manage, share:settings
 ```
 
-Master has all permissions implicitly. Old permission format (page:*, action:*) is auto-migrated on startup.
+Semua user adalah master → secara efektif selalu punya semua izin; sisa `user_permissions` hanya data lama. Old permission format (page:*, action:*) is auto-migrated on startup.
 
-## Account Hierarchy (Master Tier 1 / Tier 2 / Slave)
+## Account Hierarchy (Master Tier 1 / Tier 2)
 
 Satu deploy bisa menampung banyak "instance" UDrive: tiap master punya database drive sendiri, jadi tidak perlu deploy app terpisah.
 
-- Tier 1: master tanpa `parent_id`. Root — melihat semua database drive, membuat Master Tier 2 dan Slave; Slave boleh menginduk pada Tier 1 atau Master Tier 2 mana pun (pilihan induk di `/#/users`, divalidasi `POST /api/users`).
-- Tier 2: master dengan `parent_id` = Tier 1. Database drive sendiri (`accounts.owner_id` = id-nya), membuat Slave. **Izin sama dengan Tier 1** (semua permission, `src/middleware/auth.js`); pemisahan hanya di level data.
-- Slave: ber-`parent_id`, memakai database drive induknya, dibatasi permission yang diberikan induknya.
-- Fitur Tier 2: Tier 1 bisa mematikan fitur non-wajib (`api-access`, `api-docs`, `file-share`) PER AKUN lewat `PUT /api/users/:id/features` (kunci settings `tier2_disabled_features:<id>`, default semua aktif; kunci global lama tanpa `:id` tetap jadi fallback baca supaya pembatasan lama tak mendadak terbuka); fitur wajib (My Drive, Transfers, Progress, Trash, Accounts, Settings, Users, Activity, Logs) tak bisa dimatikan (ditolak 400). UI: kartu settings global dihapus — tombol `Fitur` di kartu Tier 2 membuka modal per akun; baris `GET /api/users` membawa `disabled_features`. Enforcement: `tier2DisabledFeatures()` di `src/middleware/auth.js` → middleware admin `api-keys`/`share`/`share-links`, sakelar `apiEnabledFor`, dan client `canUseFeature()` (sidebar + guard rute + `restricted_features` di `/me`). Izin Slave ikut kapabilitas induk: `parentCapability()` membuang izin fitur yang dimatikan induk (`FEATURE_PERMISSIONS`) di POST user dan PUT permissions; form izin menyembunyikan checkbox yang gugur (`applyFeatureCap`).
+- Hanya dua tipe: **Master Tier 1** (`parent_id` NULL) dan **Master Tier 2** (`parent_id` = Tier 1). Tipe Slave sudah dihapus — login hanya untuk `role = 'master'` (`src/middleware/auth.js`), dan migrasi mengubah user Slave lama (`parent_id` terisi) menjadi Master Tier 2 tanpa menyentuh datanya.
+- Tier 1: root — melihat semua database drive dan satu-satunya yang bisa membuat akun (`POST /api/users`, `requireMaster`). Akun baru selalu Master Tier 2 di bawah pembuatnya.
+- Tier 2: master dengan `parent_id` = Tier 1. Database drive sendiri (`accounts.owner_id` = id-nya). **Izin sama dengan Tier 1** (semua permission); pemisahan hanya di level data. Tidak bisa membuat/menghapus user.
+- Fitur Tier 2: Tier 1 bisa mematikan fitur non-wajib (`api-access`, `api-docs`, `file-share`) PER AKUN lewat `PUT /api/users/:id/features` (kunci settings `tier2_disabled_features:<id>`, default semua aktif; kunci global lama tanpa `:id` tetap jadi fallback baca supaya pembatasan lama tak mendadak terbuka); fitur wajib (My Drive, Transfers, Progress, Trash, Accounts, Settings, Users, Activity, Logs) tak bisa dimatikan (ditolak 400). UI: kartu settings global dihapus — tombol `Fitur` di kartu Tier 2 membuka modal per akun; baris `GET /api/users` membawa `disabled_features`. Enforcement: `tier2DisabledFeatures()` di `src/middleware/auth.js` → middleware admin `api-keys`/`share`/`share-links`, sakelar `apiEnabledFor`, dan client `canUseFeature()` (sidebar + guard rute + `restricted_features` di `/me`). Karena semua user master ber-izin penuh, `user_permissions` hanya tersisa untuk data lama (endpoint izin per user sudah dibuang).
 - Penyaringan query lewat `scoped(user, sql)`, `scopePredicate(user)` dan `createdFilter(user)` di `src/middleware/auth.js`. Background job membawa `ctx.user` dari pembuat job.
 - Folder bersama per pemilik: kunci settings `shared_folder_id:<owner_id>` (`src/services/shared-folder.js`); kunci legacy = Tier 1, tidak boleh terbaca Tier 2.
 - API key terikat pembuatnya (`api_keys.user_id`); API v1 menyaring folder/akun sesuai pemilik key. Key Tier 1/legacy = global.

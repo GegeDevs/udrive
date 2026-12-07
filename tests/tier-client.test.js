@@ -31,14 +31,9 @@ test('Master Tier 2 = Tier 1 dari sisi izin (akses semua fitur)', () => {
   expect(hasPageAccess('share')).toBe(true);
 });
 
-test('Slave mengikuti permission yang diberikan induknya', () => {
-  setCurrentUser({ id: 3, username: 's1', role: 'slave', parent_id: 2, permissions: ['drive:view', 'trash:view'] });
+test('hanya Master Tier 1 dan Tier 2 sebagai tipe akun', () => {
+  setCurrentUser({ id: 2, username: 't2', role: 'master', parent_id: 1, permissions: ALL });
+  expect(isTier2()).toBe(true);
+  setCurrentUser({ id: 1, username: 't1', role: 'master', parent_id: null, permissions: ALL });
   expect(isTier2()).toBe(false);
-  expect(hasPermission('drive:view')).toBe(true);
-  expect(hasPermission('trash:view')).toBe(true);
-  expect(hasPermission('admin:manage_api')).toBe(false);
-  expect(hasPageAccess('drive')).toBe(true);
-  expect(hasPageAccess('trash')).toBe(true);
-  expect(hasPageAccess('settings')).toBe(false);
-  expect(hasPageAccess('admin')).toBe(false);
 });

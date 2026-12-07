@@ -145,7 +145,7 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
     expect(calls.at(-1).auth).toBe('Bearer tok-t2');
 
     // Mode biasa (tanpa root=1): folder File Share juga disembunyikan, termasuk
-    // untuk master (dulu hanya disembunyikan dari slave).
+    // untuk semua master.
     r = await req('GET', '/api/files', { cookie: cRoot });
     expect(r.data.map(f => f.name)).toEqual(['s1.txt']);
     expect(r.data.map(f => f.id)).not.toContain('SHARE');

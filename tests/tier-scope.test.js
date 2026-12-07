@@ -85,40 +85,30 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   let r = await req('POST', '/api/users/setup', { body: { username: 'tier1', password: 'secret1' } });
   expect(r.status).toBe(200);
   const c1 = await login('tier1', 'secret1');
+  const idOfTier1 = (await db.prepare('SELECT id FROM users WHERE username = ?').bind('tier1').first()).id;
 
-  // 2. Tier 1 membuat Master Tier 2 dan Slave
-  r = await req('POST', '/api/users', { cookie: c1, body: { username: 'tier2', password: 'secret2', role: 'master' } });
+  // 2. Tier 1 membuat dua Master Tier 2 — satu-satunya tipe akun lain
+  r = await req('POST', '/api/users', { cookie: c1, body: { username: 'tier2', password: 'secret2' } });
   expect(r.status).toBe(200);
-  r = await req('POST', '/api/users', {
-    cookie: c1,
-    body: { username: 'slave1', password: 'slave1pw', role: 'slave', permissions: ['accounts:view', 'accounts:view_email', 'settings:view'] }
-  });
+  r = await req('POST', '/api/users', { cookie: c1, body: { username: 'tier2b', password: 'secret2b' } });
   expect(r.status).toBe(200);
+  const roles = async (name) => (await db.prepare('SELECT role, parent_id FROM users WHERE username = ?').bind(name).first());
+  expect(await roles('tier2')).toEqual({ role: 'master', parent_id: idOfTier1 });
+  expect((await roles('tier2b')).role).toBe('master');
 
-  // 3. Tier 2 membuat Slave sendiri
+  // 3. Tier 2 tidak membuat akun lagi — hanya Tier 1 yang punya anak
   const c2 = await login('tier2', 'secret2');
-  r = await req('POST', '/api/users', {
-    cookie: c2,
-    body: { username: 'slave2', password: 'slave2pw', role: 'slave', permissions: ['accounts:view'] }
-  });
-  expect(r.status).toBe(200);
-
-  // 4. Tier 2 tidak boleh membuat master lagi
-  r = await req('POST', '/api/users', { cookie: c2, body: { username: 'tier3', password: 'x1234', role: 'master' } });
+  r = await req('POST', '/api/users', { cookie: c2, body: { username: 'tier3', password: 'x1234' } });
   expect(r.status).toBe(403);
 
-  // 5. Siapa melihat siapa
+  // 4. Siapa melihat siapa
   const tier1Users = (await req('GET', '/api/users', { cookie: c1 })).data;
-  expect(tier1Users.map(u => u.username).sort()).toEqual(['slave1', 'slave2', 'tier1', 'tier2']);
+  expect(tier1Users.map(u => u.username).sort()).toEqual(['tier1', 'tier2', 'tier2b']);
 
   const tier2Users = (await req('GET', '/api/users', { cookie: c2 })).data;
-  expect(tier2Users.map(u => u.username).sort()).toEqual(['slave2', 'tier2']);
+  expect(tier2Users.map(u => u.username)).toEqual(['tier2']);
 
-  const cS1 = await login('slave1', 'slave1pw');
-  r = await req('GET', '/api/users', { cookie: cS1 });
-  expect(r.status).toBe(403);
-
-  // 6. Akun drive dummy: satu per owner
+  // 5. Akun drive dummy: satu per owner
   const idOf = (name) => tier1Users.find(u => u.username === name).id;
   await addAccount(idOf('tier1'), 'owner1@drive.test', true);
   await addAccount(idOf('tier2'), 'owner2@drive.test', true);
@@ -127,7 +117,6 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
 
   expect(await emails(c1)).toEqual(['owner1@drive.test', 'owner2@drive.test']); // Tier 1 = root, melihat semua
   expect(await emails(c2)).toEqual(['owner2@drive.test']);                     // Tier 2 hanya miliknya
-  expect(await emails(cS1)).toEqual(['owner1@drive.test']);                    // Slave ikut induknya
 
   // 7. Tier 2 tidak bisa menyentuh akun milik Tier 1
   const t1AccountId = (await req('GET', '/api/accounts', { cookie: c1 })).data.find(a => a.email === 'owner1@drive.test').id;
@@ -195,7 +184,7 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect((await req('GET', '/api/activity', { cookie: c2 })).status).toBe(200);
   expect((await req('GET', '/api/logs', { cookie: c2 })).status).toBe(200);
   const act2 = (await req('GET', '/api/activity', { cookie: c2 })).data;
-  expect(act2.results.every(x => x.user_id == null || x.user_id === idOf('tier2') || x.user_id === idOf('slave2'))).toBe(true);
+  expect(act2.results.every(x => x.user_id == null || x.user_id === idOf('tier2'))).toBe(true);
 
   // 12. Rute file/WebDAV tidak melempar ReferenceError akibat parameter scope.
   //     Drive palsu di tes membuatnya gagal di fetch, itu wajar; yang dicegah
@@ -250,14 +239,14 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   const exp2 = (await req('GET', '/api/settings/export-db', { cookie: c2 })).data;
   expect(exp2.accounts.map(a => a.email)).toEqual(['owner2@drive.test']);
   expect(exp2.accounts.every(a => a.owner_id === idOf('tier2'))).toBe(true);
-  expect(exp2.users.map(u => u.username)).toEqual(['slave2']);
+  expect(exp2.users.length).toBe(0); // Tier 2 tak punya akun anak
   expect(exp2.settings.every(x => x.key.endsWith(`:${idOf('tier2')}`))).toBe(true);
   expect(exp2.settings.some(x => x.key === `shared_folder_id:${idOf('tier2')}`)).toBe(true);
 
   // Tier 1 juga terbatas irisannya sendiri: akun/user milik Tier 2 tidak ikut
   const exp1 = (await req('GET', '/api/settings/export-db', { cookie: c1 })).data;
   expect(exp1.accounts.map(a => a.email)).toEqual(['owner1@drive.test']);
-  expect(exp1.users.map(u => u.username)).toEqual(['slave1']);
+  expect(exp1.users.map(u => u.username).sort()).toEqual(['tier2', 'tier2b']); // hanya anak sendiri
   expect(exp1.settings.some(x => x.key === 'shared_folder_id')).toBe(true);
   expect(exp1.settings.some(x => x.key === 'theme')).toBe(true);
   expect(exp1.settings.some(x => x.key === `shared_folder_id:${idOf('tier1')}`)).toBe(true);
@@ -275,10 +264,10 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
       { key: `shared_folder_id:${idOf('tier2')}`, value: 'FOLDER-T2-BARU' },
     ],
     users: [
-      { username: 'root', role: 'master', password_hash: 'x' },                             // master tidak boleh lewat
-      { username: 'slave1', role: 'slave', password_hash: 'x', parent_id: idOf('tier1') },  // user milik Tier 1
-      { username: 'slave2', role: 'slave', password_hash: 'hash-baru', parent_id: idOf('tier1') },
-      { username: 'slave-baru', role: 'slave', password_hash: 'h', parent_id: idOf('tier1') }, // baru
+      { username: 'tier2', role: 'slave', password_hash: 'x', parent_id: idOf('tier1') },      // diri sendiri
+      { username: 'tier2b', role: 'slave', password_hash: 'curi', parent_id: idOf('tier1') },  // anak master lain
+      { username: 't2-anak', role: 'slave', password_hash: 'hash-baru', parent_id: idOf('tier1') },
+      { username: 't2-baru', role: 'slave', password_hash: 'h', parent_id: idOf('tier1') },     // baru
     ],
     file_owners: [
       { file_id: 'file-t1', account_id: owner1Id }, // akun Tier 1
@@ -294,10 +283,10 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   // Data master lain utuh
   const after1 = (await req('GET', '/api/settings/export-db', { cookie: c1 })).data;
   expect(after1.accounts.find(a => a.email === 'owner1@drive.test').access_token).toBe('access'); // token dummy langkah 6
-  expect(after1.users.some(u => u.username === 'slave1')).toBe(true);
+  expect(after1.users.some(u => u.username === 'tier2b')).toBe(true);
   const gset = (await req('GET', '/api/settings', { cookie: c1 })).data;
   expect(gset.shared_folder_id).not.toBe('GLOBAL-DIUBAH');
-  expect((await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'master'").first()).n).toBe(2);
+  expect((await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'master'").first()).n).toBe(5); // 3 lama + 't2-anak' + 't2-baru'
 
   // Iriscan Tier 2 ter-update
   const after2 = (await req('GET', '/api/settings/export-db', { cookie: c2 })).data;
@@ -306,8 +295,8 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(t2acct.owner_id).toBe(idOf('tier2'));
   expect(after2.accounts.some(a => a.email === 'owner1@drive.test')).toBe(false);
   expect(after2.settings.find(x => x.key === `shared_folder_id:${idOf('tier2')}`).value).toBe('FOLDER-T2-BARU');
-  expect(after2.users.find(u => u.username === 'slave2').password_hash).toBe('hash-baru');
-  expect(after2.users.some(u => u.username === 'slave1')).toBe(false);
+  expect(after2.users.find(u => u.username === 't2-anak').password_hash).toBe('hash-baru');
+  expect(after2.users.some(u => u.username === 'tier2b')).toBe(false); // user master lain dilewati
 
   // file_owners: baris Tier 2 masuk, baris Tier 1 tidak
   const fo = (await db.prepare('SELECT file_id FROM file_owners WHERE file_id IN (?, ?, ?)').bind('file-t1', 'file-t2', 'file-baru').all()).results;
@@ -316,9 +305,9 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   // Baris baru hasil INSERT: akun & user terpetakan benar (last_row_id)
   const baruAcc = after2.accounts.find(a => a.email === 'baru@drive.test');
   expect(baruAcc.owner_id).toBe(idOf('tier2'));
-  const baruUser = after2.users.find(u => u.username === 'slave-baru');
-  expect(baruUser.parent_id).toBe(idOf('tier2'));
-  expect(baruUser.role).toBe('slave');
+  const baruUser = after2.users.find(u => u.username === 't2-baru');
+  expect(baruUser.parent_id).toBe(idOf('tier2')); // induk dipaksa pengimpor
+  expect(baruUser.role).toBe('master');           // semua user baru = Master Tier 2
   const foBaru = (await db.prepare('SELECT account_id FROM file_owners WHERE file_id = ?').bind('file-baru').first());
   expect(foBaru.account_id).toBe(baruAcc.id);
 
@@ -328,13 +317,13 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
       { id: owner2Id, email: 'owner2@drive.test', access_token: 'dicuri', refresh_token: 'x', token_expiry: 1, owner_id: idOf('tier2') },
     ],
     settings: [
-      { key: 'theme', value: 'hacker' },                    // kunci global di luar irisan
+      { key: 'theme', value: 'hacker' },                    // kunci global = irisan root
       { key: 'shared_folder_id', value: 'FOLDER-T1-BARU' }, // irisan root (legacy)
     ],
     users: [
-      { username: 'tier2', role: 'master', password_hash: 'x' },               // master dilewati
-      { username: 'slave2', role: 'slave', password_hash: 'dicuri', parent_id: idOf('tier2') }, // user Tier 2
-      { username: 'slave1', role: 'slave', password_hash: 'hash-root', parent_id: idOf('tier1') },
+      { username: 'tier1', role: 'master', password_hash: 'x' },                              // diri sendiri dilewati
+      { username: 't2-anak', role: 'slave', password_hash: 'dicuri', parent_id: idOf('tier2') }, // anak master lain
+      { username: 'tier2b', role: 'slave', password_hash: 'hash-root', parent_id: idOf('tier1'), session_timeout_hours: 5 },
     ],
   } } });
   expect(imp1.status).toBe(200);
@@ -342,17 +331,18 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
 
   const still2 = (await req('GET', '/api/settings/export-db', { cookie: c2 })).data;
   expect(still2.accounts.find(a => a.email === 'owner2@drive.test').access_token).toBe('t2-new');
-  expect(still2.users.find(u => u.username === 'slave2').password_hash).toBe('hash-baru');
+  expect(still2.users.find(u => u.username === 't2-anak').password_hash).toBe('hash-baru');
 
   const still1 = (await req('GET', '/api/settings/export-db', { cookie: c1 })).data;
   expect(still1.accounts.map(a => a.email)).toEqual(['owner1@drive.test']);
   expect(still1.settings.find(x => x.key === 'shared_folder_id').value).toBe('FOLDER-T1-BARU');
-  expect(still1.users.find(u => u.username === 'slave1').password_hash).toBe('hash-root');
+  expect(still1.users.find(u => u.username === 'tier2b').password_hash).toBe('hash-root');
+  expect(still1.users.find(u => u.username === 'tier2b').role).toBe('master'); // role selalu master
   // theme global (milik Tier 1) ikut terganti oleh import Tier 1, milik Tier 2 tidak tersentuh
   expect((await req('GET', '/api/settings', { cookie: c1 })).data.theme).toBe('hacker');
   expect((await req('GET', '/api/settings', { cookie: c2 })).data.theme).toBe('dark');
-  // jumlah master tetap 2
-  expect((await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'master'").first()).n).toBe(2);
+  // jumlah master tetap 5 (semua user di sistem adalah master)
+  expect((await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'master'").first()).n).toBe(5);
 
   // 16. Log, activity, jobs, settings tidak bocor antar master
   const T1 = idOf('tier1'), T2 = idOf('tier2');
@@ -408,31 +398,30 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(set1.timezone).toBe('Asia/Jakarta');
   expect(set1.google_client_secret).toBeUndefined();
 
-  // 17. Edit user: ganti username, disable/enable
-  const s1Id = idOf('slave1');
-  r = await req('PATCH', `/api/users/${s1Id}/username`, { cookie: c1, body: { username: 'slave1-baru' } });
+  // 17. Edit user: ganti username, disable/enable (anak Tier 1 = Tier 2)
+  const t2bId = idOf('tier2b');
+  r = await req('PATCH', `/api/users/${t2bId}/username`, { cookie: c1, body: { username: 'tier2b-baru' } });
   expect(r.status).toBe(200);
-  expect((await db.prepare('SELECT username FROM users WHERE id = ?').bind(s1Id).first()).username).toBe('slave1-baru');
-  r = await req('PATCH', `/api/users/${s1Id}/username`, { cookie: c1, body: { username: 'slave2' } });
+  expect((await db.prepare('SELECT username FROM users WHERE id = ?').bind(t2bId).first()).username).toBe('tier2b-baru');
+  r = await req('PATCH', `/api/users/${t2bId}/username`, { cookie: c1, body: { username: 'tier2' } });
   expect(r.status).toBe(409); // duplikat
-  r = await req('PATCH', `/api/users/${s1Id}/username`, { cookie: c2, body: { username: 'curi' } });
+  r = await req('PATCH', `/api/users/${t2bId}/username`, { cookie: c2, body: { username: 'curi' } });
   expect(r.status).toBe(404); // lintas master
 
-  const s2Id = idOf('slave2');
-  // slave2 pernah kena import (hash 'hash-baru'), setel ulang sandi dulu biar bisa login
-  r = await req('PATCH', `/api/users/${s2Id}/password`, { cookie: c2, body: { password: 'newpw123' } });
+  // tier2b pernah kena import (hash 'hash-root'), setel ulang sandi dulu biar bisa login
+  r = await req('PATCH', `/api/users/${t2bId}/password`, { cookie: c1, body: { password: 'newpw123' } });
   expect(r.status).toBe(200);
-  r = await req('POST', '/api/users/login', { body: { username: 'slave2', password: 'newpw123' } });
+  r = await req('POST', '/api/users/login', { body: { username: 'tier2b-baru', password: 'newpw123' } });
   expect(r.status).toBe(200); // baseline login OK
 
-  r = await req('PATCH', `/api/users/${s2Id}/status`, { cookie: c2, body: { disabled: 1 } });
+  r = await req('PATCH', `/api/users/${t2bId}/status`, { cookie: c1, body: { disabled: 1 } });
   expect(r.status).toBe(200);
-  expect((await db.prepare('SELECT COUNT(*) n FROM sessions WHERE user_id = ?').bind(s2Id).first()).n).toBe(0); // sesi aktif dicabut
-  r = await req('POST', '/api/users/login', { body: { username: 'slave2', password: 'newpw123' } });
+  expect((await db.prepare('SELECT COUNT(*) n FROM sessions WHERE user_id = ?').bind(t2bId).first()).n).toBe(0); // sesi aktif dicabut
+  r = await req('POST', '/api/users/login', { body: { username: 'tier2b-baru', password: 'newpw123' } });
   expect(r.status).toBe(403); // login ditolak saat disabled
-  r = await req('PATCH', `/api/users/${s2Id}/status`, { cookie: c2, body: { disabled: 0 } });
+  r = await req('PATCH', `/api/users/${t2bId}/status`, { cookie: c1, body: { disabled: 0 } });
   expect(r.status).toBe(200);
-  r = await req('POST', '/api/users/login', { body: { username: 'slave2', password: 'newpw123' } });
+  r = await req('POST', '/api/users/login', { body: { username: 'tier2b-baru', password: 'newpw123' } });
   expect(r.status).toBe(200); // di-enable lagi → login pulih
 
   // disable diri sendiri & Tier 1 ditolak
@@ -440,8 +429,8 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(r.status).toBe(400);
   r = await req('PATCH', `/api/users/${idOf('tier1')}/status`, { cookie: c1, body: { disabled: 1 } });
   expect(r.status).toBe(400);
-  // disable slave milik master lain ditolak
-  r = await req('PATCH', `/api/users/${s1Id}/status`, { cookie: c2, body: { disabled: 1 } });
+  // user milik master lain ditolak
+  r = await req('PATCH', `/api/users/${t2bId}/status`, { cookie: c2, body: { disabled: 1 } });
   expect(r.status).toBe(404);
 
   // 18. API Access Tier 2: setting tak bisa mengganggu Tier 1 / akun lain
@@ -467,34 +456,6 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(r.status).toBe(200);
   expect(await v1Accounts(raw2)).toEqual(['baru@drive.test', 'owner2@drive.test']); // key Tier 2 hidup lagi
   expect((await db.prepare("SELECT value FROM settings WHERE key = 'api_enabled'").first())?.value).not.toBe('1'); // global tetap tak tersentuh
-
-  // 19. Tier 1 membuat Slave dengan pilihan induk (Tier 1 / Tier 2), Tier 2 hanya untuk dirinya
-  const mkSlave = (cookie, username, body) => req('POST', '/api/users', { cookie, body: { username, password: 'tes12345', permissions: ['drive:view', 'share:view'], role: 'slave', ...body } });
-
-  // Tier 1 membuat Slave yang menginduk pada Tier 2
-  r = await mkSlave(c1, 'slave_t2a', { parent_id: idOf('tier2') });
-  expect(r.status).toBe(200);
-  expect((await db.prepare('SELECT parent_id FROM users WHERE username = ?').bind('slave_t2a').first()).parent_id).toBe(idOf('tier2'));
-  // Tier 2 melihat slavenya sendiri, izin sesuai permintaan
-  expect(((await req('GET', '/api/users', { cookie: c2 })).data || []).some(u => u.username === 'slave_t2a')).toBe(true);
-  const t2SlaveId = (await db.prepare('SELECT id FROM users WHERE username = ?').bind('slave_t2a').first()).id;
-  expect((await db.prepare('SELECT permission FROM user_permissions WHERE user_id = ?').bind(t2SlaveId).all()).results.map(x => x.permission).sort())
-    .toEqual(['drive:view', 'share:view']);
-
-  // induk tidak valid: bukan master / tidak ada → 400
-  r = await mkSlave(c1, 'slave_bad1', { parent_id: s1Id });
-  expect(r.status).toBe(400);
-  r = await mkSlave(c1, 'slave_bad2', { parent_id: 999999 });
-  expect(r.status).toBe(400);
-
-  // Tier 2 membuat Slave: parent_id milik Tier 1 diabaikan → selalu induk diri sendiri
-  r = await mkSlave(c2, 'slave_t2b', { parent_id: idOf('tier1') });
-  expect(r.status).toBe(200);
-  expect((await db.prepare('SELECT parent_id FROM users WHERE username = ?').bind('slave_t2b').first()).parent_id).toBe(idOf('tier2'));
-  // Tier 1 tetap bisa membuat Slave untuk dirinya sendiri (opsi Tier 1)
-  r = await mkSlave(c1, 'slave_r1', { parent_id: idOf('tier1') });
-  expect(r.status).toBe(200);
-  expect((await db.prepare('SELECT parent_id FROM users WHERE username = ?').bind('slave_r1').first()).parent_id).toBe(idOf('tier1'));
 
   // 20. Fitur Tier 2 per akun: wajib tak bisa dimatikan, hanya Tier 1 yang mengatur
   const featOf = async (uid, cookie) => {
@@ -538,35 +499,4 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect(await v1Accounts(raw2)).toEqual(['baru@drive.test', 'owner2@drive.test']);
   expect((await req('GET', '/api/share/list', { cookie: c2 })).status).toBe(200);
 
-  // 21. Slave di bawah Tier 2 tak bisa diberi izin fitur yang dimatikan induknya
-  const permsOf = async (id) => (await db.prepare('SELECT permission FROM user_permissions WHERE user_id = ?').bind(id).all())
-    .results.map(x => x.permission).sort();
-
-  r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: ['file-share'] } });
-  expect(r.status).toBe(200);
-
-  // Tier 1 membuat slave induk Tier 2 dengan izin share → dibuang server
-  r = await mkSlave(c1, 'slave_cap1', { parent_id: idOf('tier2'), permissions: ['drive:view', 'share:view', 'admin:manage_api'] });
-  expect(r.status).toBe(200);
-  const cap1 = (await db.prepare('SELECT id FROM users WHERE username = ?').bind('slave_cap1').first()).id;
-  expect(await permsOf(cap1)).toEqual(['admin:manage_api', 'drive:view']); // share gugur; api-access masih aktif → admin:manage_api tetap
-
-  // Tier 2 membuat slave sendiri → share juga dibuang
-  r = await mkSlave(c2, 'slave_cap2', { permissions: ['share:manage', 'drive:preview'] });
-  expect(r.status).toBe(200);
-  const cap2 = (await db.prepare('SELECT id FROM users WHERE username = ?').bind('slave_cap2').first()).id;
-  expect(await permsOf(cap2)).toEqual(['drive:preview']);
-
-  // PUT izin eksplisit menyertakan share → ikut dibuang (tak ada jalan pintas lewat API)
-  r = await req('PUT', `/api/users/${cap1}/permissions`, { cookie: c1, body: { permissions: ['share:view', 'drive:rename'] } });
-  expect(r.status).toBe(200);
-  expect(await permsOf(cap1)).toEqual(['drive:rename']);
-
-  // Tier 1 menyalakan lagi File Share → slave baru boleh dapat izin share
-  r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: [] } });
-  expect(r.status).toBe(200);
-  r = await mkSlave(c1, 'slave_cap3', { parent_id: idOf('tier2'), permissions: ['share:view'] });
-  expect(r.status).toBe(200);
-  const cap3 = (await db.prepare('SELECT id FROM users WHERE username = ?').bind('slave_cap3').first()).id;
-  expect(await permsOf(cap3)).toEqual(['share:view']);
 }, 30000);

@@ -1,30 +1,15 @@
 import { Hono } from 'hono';
 import { hashPassword, verifyPassword } from '../services/password.js';
-import { requireAuth, requireMaster, requireAnyMaster, createSession, deleteSession, subtreeIds, tier2DisabledFeatures, ALL_PERMISSIONS, PERMISSION_GROUPS } from '../middleware/auth.js';
+import { requireAuth, requireMaster, requireAnyMaster, createSession, deleteSession, subtreeIds, tier2DisabledFeatures, ALL_PERMISSIONS } from '../middleware/auth.js';
 import { logActivity } from '../services/logger.js';
 
 const users = new Hono();
 
 // Fitur non-wajib Tier 2 yang boleh dimatikan Tier 1 (wajib tak pernah masuk daftar ini)
 const TIER2_OPTIONAL = ['api-access', 'api-docs', 'file-share'];
-// Fitur non-wajib → izin yang ikut gugur kalau induk mematikan fiturnya
-const FEATURE_PERMISSIONS = {
-  'file-share': ['share:view', 'share:manage', 'share:settings'],
-  'api-access': ['admin:manage_api'],
-  'api-docs': ['admin:view_api_docs']
-};
 
-// Kapabilitas induk = izin master − izin fitur yang dimatikan Tier 1 (untuk Slave)
-async function parentCapability(db, parentId) {
-  const parent = await db.prepare('SELECT id, role, parent_id FROM users WHERE id = ?').bind(parentId).first();
-  if (!parent || parent.role !== 'master') return [];
-  const cut = (await tier2DisabledFeatures(db, parent)).flatMap(f => FEATURE_PERMISSIONS[f] || []);
-  return ALL_PERMISSIONS.filter(p => !cut.includes(p));
-}
-
-// Tier 1 = tanpa induk, Tier 2 = master ber-induk, Slave = ber-induk
+// Tier 1 = tanpa induk, Tier 2 = master ber-induk
 function tierOf(u) {
-  if (u.role !== 'master') return 'slave';
   return u.parent_id == null ? 1 : 2;
 }
 
@@ -134,65 +119,33 @@ users.get('/', async (c) => {
 
   for (const u of results) {
     u.tier = tierOf(u);
-    if (u.role === 'master') {
-      u.permissions = ALL_PERMISSIONS;
-      if (u.parent_id != null) u.disabled_features = await tier2DisabledFeatures(db, u);
-    } else {
-      const { results: perms } = await db.prepare('SELECT permission FROM user_permissions WHERE user_id = ?').bind(u.id).all();
-      u.permissions = perms.map(r => r.permission);
-    }
+    u.permissions = ALL_PERMISSIONS;
+    if (u.parent_id != null) u.disabled_features = await tier2DisabledFeatures(db, u);
   }
 
   return c.json(results);
 });
 
+// Hanya Tier 1 yang membuat akun; akun baru otomatis Master Tier 2 di bawah pembuatnya.
 users.post('/', async (c) => {
   const user = c.get('user');
   let err = requireAuth(c, user);
   if (err) return err;
-  err = requireAnyMaster(c, user);
+  err = requireMaster(c, user);
   if (err) return err;
 
   const db = c.get("db");
-  const { username, password, permissions, role, parent_id } = await c.req.json();
+  const { username, password } = await c.req.json();
   if (!username || !password) return c.json({ error: 'Username and password required' }, 400);
   if (password.length < 4) return c.json({ error: 'Password must be at least 4 characters' }, 400);
-
-  const newRole = role === 'master' ? 'master' : 'slave';
-  // hanya Tier 1 yang boleh membuat Master Tier 2
-  if (newRole === 'master' && user.parent_id != null) {
-    return c.json({ error: 'Only Tier 1 can create a Tier 2 master' }, 403);
-  }
-
-  // Induk Slave: Tier 1 boleh memilih diri sendiri atau Master Tier 2; Tier 2 selalu diri sendiri
-  let parentId = user.id;
-  if (user.parent_id == null && newRole === 'slave' && parent_id != null) {
-    const target = await db.prepare('SELECT id, role, parent_id FROM users WHERE id = ?').bind(parent_id).first();
-    if (!target || target.role !== 'master' || (target.parent_id == null && target.id !== user.id)) {
-      return c.json({ error: 'Parent must be a master (Tier 1 or Tier 2)' }, 400);
-    }
-    parentId = target.id;
-  }
 
   const existing = await db.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
   if (existing) return c.json({ error: 'Username already exists' }, 409);
 
   const hash = await hashPassword(password);
   const result = await db.prepare('INSERT INTO users (username, password_hash, role, parent_id) VALUES (?, ?, ?, ?)')
-    .bind(username, hash, newRole, parentId).run();
-  const newId = result.meta.last_row_id;
-
-  if (newRole === 'slave' && permissions && Array.isArray(permissions)) {
-    // Kapabilitas Master induk — ikut fitur yang dimatikan Tier 1 (mis. File Share → share:* gugur)
-    const cap = await parentCapability(db, parentId);
-    for (const perm of permissions) {
-      if (cap.includes(perm)) {
-        await db.prepare('INSERT OR IGNORE INTO user_permissions (user_id, permission) VALUES (?, ?)').bind(newId, perm).run();
-      }
-    }
-  }
-
-  return c.json({ success: true, id: newId });
+    .bind(username, hash, 'master', user.id).run();
+  return c.json({ success: true, id: result.meta.last_row_id });
 });
 
 users.delete('/:id', async (c) => {
@@ -223,67 +176,6 @@ users.delete('/:id', async (c) => {
 
   await db.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
   await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
-  return c.json({ success: true });
-});
-
-users.get('/:id/permissions', async (c) => {
-  const user = c.get('user');
-  let err = requireAuth(c, user);
-  if (err) return err;
-  err = requireAnyMaster(c, user);
-  if (err) return err;
-
-  const db = c.get("db");
-  const id = c.req.param('id');
-  if (!(await inMySubtree(db, user, id))) return c.json({ error: 'User not found' }, 404);
-  const { results } = await db.prepare('SELECT permission FROM user_permissions WHERE user_id = ?').bind(id).all();
-  return c.json(results.map(r => r.permission));
-});
-
-users.put('/:id/permissions', async (c) => {
-  const user = c.get('user');
-  let err = requireAuth(c, user);
-  if (err) return err;
-  err = requireAnyMaster(c, user);
-  if (err) return err;
-
-  const db = c.get("db");
-  const id = c.req.param('id');
-  if (!(await inMySubtree(db, user, id))) return c.json({ error: 'User not found' }, 404);
-  const { permissions } = await c.req.json();
-  if (!Array.isArray(permissions)) return c.json({ error: 'Permissions must be an array' }, 400);
-
-  const target = await db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
-  if (!target) return c.json({ error: 'User not found' }, 404);
-  if (target.role === 'master') return c.json({ error: 'Cannot modify master permissions' }, 400);
-
-  // Slave tak boleh melebihi kapabilitas induknya — izin fitur yang dimatikan induk ikut dibuang
-  const cap = await parentCapability(db, target.parent_id);
-  await db.prepare('DELETE FROM user_permissions WHERE user_id = ?').bind(id).run();
-  await db.prepare('DELETE FROM ai_messages WHERE user_id = ?').bind(id).run();
-  for (const perm of permissions) {
-    if (cap.includes(perm)) {
-      await db.prepare('INSERT OR IGNORE INTO user_permissions (user_id, permission) VALUES (?, ?)').bind(id, perm).run();
-    }
-  }
-
-  return c.json({ success: true });
-});
-
-users.patch('/:id/timeout', async (c) => {
-  const user = c.get('user');
-  let err = requireAuth(c, user);
-  if (err) return err;
-  err = requireAnyMaster(c, user);
-  if (err) return err;
-
-  const db = c.get("db");
-  const id = c.req.param('id');
-  if (!(await inMySubtree(db, user, id))) return c.json({ error: 'User not found' }, 404);
-  const { hours } = await c.req.json();
-  if (!hours || hours < 1) return c.json({ error: 'Timeout must be at least 1 hour' }, 400);
-
-  await db.prepare('UPDATE users SET session_timeout_hours = ? WHERE id = ?').bind(hours, id).run();
   return c.json({ success: true });
 });
 

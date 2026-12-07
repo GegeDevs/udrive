@@ -234,7 +234,7 @@ export function renderSettingsPage() {
               </label>
               <label class="flex items-center gap-2 text-sm cursor-pointer">
                 <input type="checkbox" class="db-table-cb rounded border-gray-300 dark:border-gray-600" value="users" checked>
-                Users (Slave only)
+                Users (Master Tier 2)
               </label>
               <label class="flex items-center gap-2 text-sm cursor-pointer">
                 <input type="checkbox" class="db-table-cb rounded border-gray-300 dark:border-gray-600" value="user_permissions" checked>

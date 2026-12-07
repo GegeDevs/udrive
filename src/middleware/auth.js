@@ -46,16 +46,11 @@ export async function authenticate(db, request) {
   }
 
   const user = await db.prepare('SELECT id, username, role, parent_id FROM users WHERE id = ?').bind(session.user_id).first();
-  if (!user) return null;
+  // Hanya master yang bisa login; tipe Slave sudah tidak ada.
+  if (!user || user.role !== 'master') return null;
 
-  if (user.role === 'master') {
-    // Tier 2 = Tier 1 dari sisi izin; pemisahan hanya di level data (database drive per owner)
-    user.permissions = ALL_PERMISSIONS;
-  } else {
-    const { results } = await db.prepare('SELECT permission FROM user_permissions WHERE user_id = ?').bind(user.id).all();
-    user.permissions = results.map(r => r.permission);
-  }
-
+  // Tier 2 = Tier 1 dari sisi izin; pemisahan hanya di level data (database drive per owner)
+  user.permissions = ALL_PERMISSIONS;
   return user;
 }
 
@@ -150,15 +145,8 @@ export function requirePermission(c, user, perm) {
 
 export async function createSession(db, userId) {
   const token = generateToken();
-  const user = await db.prepare('SELECT session_timeout_hours, role FROM users WHERE id = ?').bind(userId).first();
-
-  let expiresAt;
-  if (user?.role === 'master') {
-    expiresAt = new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000).toISOString();
-  } else {
-    const hours = user?.session_timeout_hours || 24;
-    expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
-  }
+  // Semua akun master → sesi panjang.
+  const expiresAt = new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000).toISOString();
 
   await db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').bind(token, userId, expiresAt).run();
   return { token, expiresAt };

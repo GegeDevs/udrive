@@ -39,7 +39,7 @@ export function hasPageAccess(page) {
 }
 
 // Fitur non-wajib Tier 2 bisa dimatikan Tier 1 (restricted_features dari GET /me).
-// Tier 1, Slave, dan fitur wajib selalu lolos.
+// Tier 1 dan fitur wajib selalu lolos.
 export function canUseFeature(feature) {
   if (!currentUser) return false;
   if (currentUser.role !== 'master' || currentUser.parent_id == null) return true;

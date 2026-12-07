@@ -43,7 +43,7 @@ export async function initDB(db) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'slave',
+      role TEXT NOT NULL DEFAULT 'master',
       disabled INTEGER NOT NULL DEFAULT 0,
       session_timeout_hours INTEGER DEFAULT 24,
       created_at TEXT DEFAULT (datetime('now'))
@@ -196,14 +196,16 @@ export async function initDB(db) {
   try { await db.prepare('SELECT file_count FROM accounts LIMIT 0').all(); } catch { db.exec("ALTER TABLE accounts ADD COLUMN file_count INTEGER DEFAULT 0"); }
   try { await db.prepare('SELECT last_error FROM accounts LIMIT 0').all(); } catch { db.exec('ALTER TABLE accounts ADD COLUMN last_error TEXT'); }
   try { await db.prepare('SELECT last_error_at FROM accounts LIMIT 0').all(); } catch { db.exec('ALTER TABLE accounts ADD COLUMN last_error_at TEXT'); }
-  // Hierarki master: parent_id NULL = Tier 1; master ber-parent = Tier 2; slave ber-parent = milik master itu.
+  // Hierarki master: parent_id NULL = Tier 1; ber-parent = Master Tier 2 (satu database drive sendiri).
   try { await db.prepare('SELECT parent_id FROM users LIMIT 0').all(); } catch { db.exec('ALTER TABLE users ADD COLUMN parent_id INTEGER'); }
   // owner_id = master pemilik database drive (data lama otomatis milik Tier 1)
   try { await db.prepare('SELECT owner_id FROM accounts LIMIT 0').all(); } catch { db.exec('ALTER TABLE accounts ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 1'); }
   try { await db.prepare('SELECT user_id FROM system_log LIMIT 0').all(); } catch { db.exec('ALTER TABLE system_log ADD COLUMN user_id INTEGER'); }
   await db.exec('CREATE INDEX IF NOT EXISTS idx_accounts_owner ON accounts (owner_id)');
-  // backfill: slave lama tetap punya induk, akun lama tetap milik Tier 1 (admin pertama)
-  await db.exec("UPDATE users SET parent_id = 1 WHERE role = 'slave' AND parent_id IS NULL AND id != 1");
+  // backfill: user lama tanpa induk (selain admin pertama) tetap punya induk; akun lama milik Tier 1
+  await db.exec("UPDATE users SET parent_id = 1 WHERE role != 'master' AND parent_id IS NULL AND id != 1");
+  // Tipe Slave dihapus: sisanya menjadi Master Tier 2 di bawah induknya (datanya tak disentuh).
+  await db.exec("UPDATE users SET role = 'master' WHERE role != 'master' AND parent_id IS NOT NULL");
   // Chat AI pindah ke model sesi: pesan punya session_id + client_id (append-only,
   // idempoten antar perangkat). Pesan lama jadi satu sesi "Chat lama".
   try { await db.prepare('SELECT session_id FROM ai_messages LIMIT 0').all(); } catch {

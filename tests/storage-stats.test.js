@@ -76,7 +76,7 @@ async function addAccount(ownerId, email, { limit = 0, used = 0, files = 0, prim
   ).bind(email, email.split('@')[0], 'access', 'refresh', Date.now() + 3600000, primary ? 1 : 0, ownerId, limit, used, files).run();
 }
 
-test('statistik storage: total, scoping pemilik, dan izin storage:view', async () => {
+test('statistik storage: total dan scoping pemilik', async () => {
   let r = await req('POST', '/api/users/setup', { body: { username: 'root', password: 'secret1' } });
   expect(r.status).toBe(200);
   const cRoot = await login('root', 'secret1');
@@ -91,13 +91,6 @@ test('statistik storage: total, scoping pemilik, dan izin storage:view', async (
   expect(r.status).toBe(200);
   const cTier2 = await login('tier2', 'secret2');
   const tier2Id = (await req('GET', '/api/users', { cookie: cTier2 })).data.find(u => u.username === 'tier2').id;
-
-  r = await req('POST', '/api/users', {
-    cookie: cRoot,
-    body: { username: 'nosiht', password: 'secret3', role: 'slave', permissions: ['drive:view'] }
-  });
-  expect(r.status).toBe(200);
-  const cNoView = await login('nosiht', 'secret3');
 
   await addAccount(rootId, 'root-a@drive.test', { limit: 1000, used: 400, files: 3, primary: true });
   await addAccount(rootId, 'root-b@drive.test', { limit: 2000, used: 100, files: 7 });
@@ -125,19 +118,6 @@ test('statistik storage: total, scoping pemilik, dan izin storage:view', async (
   expect(r.data.totals.storage_free).toBe(0); // kuota penuh, tidak negatif
   expect(r.data.totals.indexed_files).toBe(1);
 
-  // Slave tanpa storage:view ditolak, dan email ter-mask bila tanpa accounts:view_email.
-  expect((await req('GET', '/api/storage/stats', { cookie: cNoView })).status).toBe(403);
-
-  r = await req('POST', '/api/users', {
-    cookie: cRoot,
-    body: { username: 'siht', password: 'secret4', role: 'slave', permissions: ['storage:view'] }
-  });
-  expect(r.status).toBe(200);
-  const cView = await login('siht', 'secret4');
-  r = await req('GET', '/api/storage/stats', { cookie: cView });
-  expect(r.status).toBe(200);
-  expect(r.data.accounts.map(a => a.email)).toEqual(['••••••••', '••••••••']);
-  expect(r.data.totals.accounts).toBe(2); // ikut pemilik induknya (root), bukan tier2
 
   // --- 10 ekstensi terbanyak: pindai pohon folder (Drive di-mock) ---
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'ROOT')")
@@ -200,5 +180,6 @@ test('statistik storage: total, scoping pemilik, dan izin storage:view', async (
   expect(r.data.cached).toBe(true);
   expect(r.data.top[0]).toEqual({ ext: 'pdf', count: 3 });
   expect((await req('GET', '/api/storage/extensions', { cookie: cTier2 })).data.scanned_at).toBe(null);
-  expect((await req('GET', '/api/storage/extensions', { cookie: cNoView })).status).toBe(403);
+  // cache terpisah per pemilik: hasil root tak membuat Tier 2 "cached"
+
 });

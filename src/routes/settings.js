@@ -123,13 +123,10 @@ async function sliceSql(table, user) {
         ? { sql: `SELECT * FROM settings WHERE key NOT LIKE '%:%' OR key = ?`, bind: [`shared_folder_id:${me}`] }
         : { sql: `SELECT * FROM settings WHERE key LIKE '%:' || ? AND key NOT LIKE 'dl_token:%' AND key NOT LIKE 'csrf:%'`, bind: [String(me)] };
     case 'users':
-      return root
-        ? { sql: `SELECT * FROM users WHERE role != 'master' AND (parent_id = ? OR parent_id IS NULL)`, bind: [me] }
-        : { sql: `SELECT * FROM users WHERE role != 'master' AND parent_id = ?`, bind: [me] };
+      // anak-anak sendiri (Master Tier 2 di bawahnya); diri sendiri tak pernah ikut
+      return { sql: `SELECT * FROM users WHERE parent_id = ? AND id != ?`, bind: [me, me] };
     case 'user_permissions':
-      return root
-        ? { sql: `SELECT * FROM user_permissions WHERE user_id IN (SELECT id FROM users WHERE role != 'master' AND (parent_id = ? OR parent_id IS NULL))`, bind: [me] }
-        : { sql: `SELECT * FROM user_permissions WHERE user_id IN (SELECT id FROM users WHERE parent_id = ?)`, bind: [me] };
+      return { sql: `SELECT * FROM user_permissions WHERE user_id IN (SELECT id FROM users WHERE parent_id = ?)`, bind: [me] };
     case 'file_owners':
       return root
         ? { sql: `SELECT * FROM file_owners WHERE account_id IN (SELECT id FROM accounts WHERE owner_id = ? OR owner_id IS NULL)`, bind: [me] }
@@ -173,15 +170,15 @@ async function importOwnedDump(db, user, dump) {
     : (key.endsWith(`:${me}`) && !key.startsWith('dl_token:') && !key.startsWith('csrf:'));
   const report = { accounts: 0, users: 0, settings: 0, file_owners: 0, user_permissions: 0, skipped: 0 };
 
-  // 1. users: cocokkan per username dalam subpohon; master dipaksa jadi slave
+  // 1. users: cocokkan per username; akun anak dipaksa Master Tier 2 di bawah pengimpor
   const userIdMap = {};
   for (const row of dump.users || []) {
-    if (!row || row.role === 'master' || !row.username) { report.skipped++; continue; }
+    if (!row || !row.username) { report.skipped++; continue; }
     const found = await db.prepare('SELECT id, parent_id FROM users WHERE username = ?').bind(row.username).first();
-    const inMine = found && (found.id === me || found.parent_id === me || (root && found.parent_id == null));
-    if (found && !inMine) { report.skipped++; continue; } // username milik master lain
+    if (found && found.id === me) { report.skipped++; continue; } // diri sendiri tak pernah ditimpa
+    if (found && found.parent_id !== me) { report.skipped++; continue; } // username milik master lain
     const keys = Object.keys(row).filter(k => k !== 'id');
-    const val = k => (k === 'parent_id' ? own(row[k]) : k === 'role' ? 'slave' : row[k]);
+    const val = k => (k === 'parent_id' ? me : k === 'role' ? 'master' : row[k]);
     if (found) {
       const setSql = keys.map(k => `${k} = ?`).join(', ');
       await db.prepare(`UPDATE users SET ${setSql} WHERE id = ?`).bind(...keys.map(val), found.id).run();
