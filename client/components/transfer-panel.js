@@ -136,7 +136,10 @@ function processUploadQueue() {
           item.speed = 0;
         }
       } catch (err) {
-        if (item.status !== 'cancelled') {
+        // Di-pause: potongan yang belum selesai dibuang, sesi Drive tetap hidup.
+        if (item.status === 'paused') {
+          /* resume memakai sesi yang sama */
+        } else if (item.status !== 'cancelled') {
           item.status = 'failed';
           item.error = err.message;
         }
@@ -155,52 +158,81 @@ function processUploadQueue() {
 }
 // File besar dipecah jadi potongan supaya satu request tetap di bawah batas
 // body Cloudflare (100 MB) dan tidak kena timeout origin (~100 s).
-const CHUNK_UPLOAD_MIN = 8 * 1024 * 1024;
+export const CHUNK_UPLOAD_MIN = 8 * 1024 * 1024;
 
-async function uploadChunked(item) {
-  const init = await fetch(withScope('/api/files/upload/init'), {
+async function startUpload(item, signal) {
+  const res = await fetch(withScope('/api/files/upload/init'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: item.file.name, type: item.file.type, size: item.file.size, folderId: item.folderId || undefined })
+    body: JSON.stringify({
+      name: item.file.name,
+      type: item.file.type,
+      size: item.file.size,
+      folderId: item.folderId || undefined,
+      // clientKey tetap sama saat di-resume, jadi server memakai ulang sesi Drive
+      // yang masih hidup alih-alih membuat sesi baru dari offset 0.
+      clientKey: item.clientKey
+    }),
+    signal
   });
-  if (!init.ok) throw new Error((await init.json().catch(() => ({}))).error || `Upload failed: ${init.status}`);
-  const { uploadId, chunkSize } = await init.json();
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Upload failed: ${res.status}`);
+  return res.json();
+}
 
-  // Drive ingat offset terakhir; kalau sesi masih hidup, lanjutkan dari situ.
-  let offset = 0;
-  try {
-    const st = await fetch(withScope(`/api/files/upload/status?uploadId=${encodeURIComponent(uploadId)}`));
-    if (st.ok) offset = (await st.json()).received || 0;
-  } catch { /* sesi tak dikenal: mulai dari 0 */ }
+async function uploadChunked(item) {
+  item.clientKey = item.clientKey || crypto.randomUUID();
+  const ac = new AbortController();
+  item._ac = ac;
+  const { signal } = ac;
 
-  let lastTime = Date.now();
-  let lastBytes = offset;
-  while (offset < item.file.size) {
-    if (item.status === 'cancelled') throw new Error('Cancelled');
-    const end = Math.min(offset + chunkSize, item.file.size);
-    const res = await fetch(withScope(`/api/files/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${offset}`), {
-      method: 'PUT',
-      headers: { 'Content-Type': item.file.type || 'application/octet-stream' },
-      body: item.file.slice(offset, end)
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || `Upload failed: ${res.status}`);
-    if (body.id) {
-      item.progress = 100;
+  // Sesi Drive bisa mati di tengah unggahan (server menjawab 410 dan membuangnya);
+  // sekali percobaan ulang membuat sesi baru.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { uploadId, chunkSize } = await startUpload(item, signal);
+
+    const st = await fetch(withScope(`/api/files/upload/status?uploadId=${encodeURIComponent(uploadId)}`), { signal });
+    if (!st.ok) {
+      if (attempt === 0) continue;
+      throw new Error('Upload session expired');
+    }
+    let offset = (await st.json()).received || 0;
+
+    let lastTime = Date.now();
+    let lastBytes = offset;
+    let expired = false;
+    while (offset < item.file.size) {
+      if (item.status === 'cancelled') throw new Error('Cancelled');
+      const end = Math.min(offset + chunkSize, item.file.size);
+      const res = await fetch(withScope(`/api/files/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${offset}`), {
+        method: 'PUT',
+        headers: { 'Content-Type': item.file.type || 'application/octet-stream' },
+        body: item.file.slice(offset, end),
+        signal
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 410) {
+        expired = true;
+        break;
+      }
+      if (!res.ok) throw new Error(body.error || `Upload failed: ${res.status}`);
+      if (body.id) {
+        item.progress = 100;
+        updateItemProgress(item);
+        return body;
+      }
+      offset = typeof body.received === 'number' ? body.received : end;
+      item.progress = Math.round((offset / item.file.size) * 100);
+      const elapsed = (Date.now() - lastTime) / 1000;
+      if (elapsed > 0.5) {
+        item.speed = (offset - lastBytes) / elapsed;
+        lastTime = Date.now();
+        lastBytes = offset;
+      }
       updateItemProgress(item);
-      return body;
     }
-    offset = typeof body.received === 'number' ? body.received : end;
-    item.progress = Math.round((offset / item.file.size) * 100);
-    const elapsed = (Date.now() - lastTime) / 1000;
-    if (elapsed > 0.5) {
-      item.speed = (offset - lastBytes) / elapsed;
-      lastTime = Date.now();
-      lastBytes = offset;
-    }
-    updateItemProgress(item);
+    if (!expired) throw new Error('Upload incomplete');
   }
-  throw new Error('Upload incomplete');
+  throw new Error('Upload session expired');
 }
 
 function uploadWithProgress(item) {
@@ -353,6 +385,17 @@ export function pauseTransfer(itemId) {
     if (controller) controller.abort();
     renderPanel(true);
     notifyChange();
+    return;
+  }
+  // Hanya unggahan bertahap yang bisa dijeda: potongan yang belum terkirim hilang,
+  // tapi potongan yang sudah masuk tersimpan di sesi Drive.
+  const upItem = uploadQueue.find(i => i.id === itemId && i.status === 'uploading' && i.file.size >= CHUNK_UPLOAD_MIN);
+  if (upItem) {
+    upItem.status = 'paused';
+    upItem.speed = 0;
+    upItem._ac?.abort();
+    renderPanel(true);
+    notifyChange();
   }
 }
 
@@ -361,6 +404,15 @@ export function resumeTransfer(itemId) {
   if (dlItem) {
     dlItem.status = 'downloading';
     startDownload(dlItem, dlItem.received || 0);
+    renderPanel(true);
+    notifyChange();
+    return;
+  }
+  // Kembali ke antrean; uploadChunked mencari sesi Drive hidup lewat clientKey.
+  const upItem = uploadQueue.find(i => i.id === itemId && i.status === 'paused');
+  if (upItem) {
+    upItem.status = 'waiting';
+    processUploadQueue();
     renderPanel(true);
     notifyChange();
   }
@@ -538,7 +590,7 @@ function renderItem(item) {
 
   const isActive = ['uploading', 'downloading', 'waiting', 'transferring'].includes(item.status);
   const isPaused = item.status === 'paused';
-  const isDownloading = item.status === 'downloading';
+  const isPausable = item.status === 'downloading' || (item.status === 'uploading' && (item.size || 0) >= CHUNK_UPLOAD_MIN);
 
   return `
     <div class="px-3 py-2 flex items-center gap-2 border-b border-gray-100 dark:border-gray-700 last:border-0">
@@ -561,7 +613,7 @@ function renderItem(item) {
         ${item.status === 'cancelled' ? `<p class="text-[10px] text-gray-400 mt-0.5">Cancelled</p>` : ''}
       </div>
       <div class="flex items-center gap-0.5 shrink-0">
-        ${isDownloading ? `<button class="btn-pause-transfer btn-icon hover:bg-yellow-50 dark:hover:bg-yellow-900/20 text-yellow-500 transition-colors" data-id="${item.id}" title="Pause">
+        ${isPausable ? `<button class="btn-pause-transfer btn-icon hover:bg-yellow-50 dark:hover:bg-yellow-900/20 text-yellow-500 transition-colors" data-id="${item.id}" title="Pause">
           <span class="material-icons-outlined text-sm">pause</span>
         </button>` : ''}
         ${isPaused ? `<button class="btn-resume-transfer btn-icon hover:bg-green-50 dark:hover:bg-green-900/20 text-green-500 transition-colors" data-id="${item.id}" title="Resume">

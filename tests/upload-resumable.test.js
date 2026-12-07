@@ -152,6 +152,31 @@ test('unggahan bertahap: init, potongan, lanjut setelah putus, selesai', async (
   expect(owner.account_id).toBeTruthy();
 });
 
+test('unggahan bertahap: pause/resume memakai ulang sesi Drive yang sama', async () => {
+  const init = (key) => jreq('POST', '/api/files/upload/init', { name: 'jeda.bin', type: 'application/octet-stream', size: 20, clientKey: key });
+
+  // Klien yang sama (clientKey sama) melanjutkan sesi yang masih hidup...
+  const first = await (await init('kunci-1')).json();
+  const second = await (await init('kunci-1')).json();
+  expect(second.uploadId).toBe(first.uploadId);
+
+  // ...tanpa tercampur dengan unggahan lain, walau nama dan ukurannya sama.
+  const other = await (await init('kunci-2')).json();
+  expect(other.uploadId).not.toBe(first.uploadId);
+
+  // Tanpa clientKey (klien lama) selalu sesi baru.
+  const legacy = await (await init(undefined)).json();
+  expect(legacy.uploadId).not.toBe(other.uploadId);
+
+  // Potongan lalu di-resume: offset lanjut dari byte yang sudah masuk.
+  expect((await chunk(first.uploadId, 0, Buffer.alloc(8, 'a'))).status).toBe(200);
+  const resumed = await (await init('kunci-1')).json();
+  expect(resumed.uploadId).toBe(first.uploadId);
+  const st = await (await jreq('GET', `/api/files/upload/status?uploadId=${resumed.uploadId}`)).json();
+  expect(st.received).toBe(8);
+  expect((await chunk(resumed.uploadId, 8, Buffer.alloc(12, 'b'))).status).toBe(200);
+});
+
 test('unggahan bertahap: sesi tak dikenal & chunk melebihi ukuran ditolak', async () => {
   const s = await jreq('GET', '/api/files/upload/status?uploadId=tidak-ada');
   expect(s.status).toBe(404);

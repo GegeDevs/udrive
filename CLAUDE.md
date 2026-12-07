@@ -32,6 +32,7 @@ Production: access via `localhost:3000`.
 - `src/services/google-drive.js` — All Drive operations via direct REST fetch (no googleapis package)
 - `src/services/token-manager.js` — OAuth2 token refresh via fetch
 - `src/services/password.js` — PBKDF2 password hashing (Web Crypto API)
+- `src/services/upload-sessions.js` — Sesi Drive resumable bersama jalur My Drive & link share publik (init/potongan/status, TTL 6 jam, di memori proses); `findUploadSession` dipakai `init` untuk melanjutkan sesi yang sama saat unggahan di-resume
 - `src/services/account-selector.js` — Picks non-primary account with most available space
 - `src/services/keep-alive.js` — Upload+delete temp file per account to maintain activity
 - `src/services/logger.js` — logActivity() and logSystem() with enable/disable check from settings
@@ -69,7 +70,7 @@ Production: access via `localhost:3000`.
 - `client/pages/login.js` — Login form
 - `client/pages/setup.js` — First-run wizard
 - `client/components/sidebar.js` — Nav filtered by hasPageAccess, storage bar/donut, transfer summary, collapsed mode
-- `client/components/transfer-panel.js` — Unified floating panel for uploads/downloads/transfers with pause/cancel, floating button when hidden; file >= 8 MB diunggah bertahap (slice + init/chunk/status), file kecil tetap satu request
+- `client/components/transfer-panel.js` — Unified floating panel for uploads/downloads/transfers with pause/cancel, floating button when hidden; file >= 8 MB diunggah bertahap (slice + init/chunk/status), file kecil tetap satu request; unggahan bertahap bisa di-pause/resume — potongan yang sudah masuk tetap di sesi Drive, dan `init` memakai ulang sesi hidup lewat `clientKey` per item (unggahan < 8 MB tak bisa di-pause karena tak punya sesi)
 - `client/components/logout-modal.js` — Confirmation modal
 - `client/components/ai-chat.js` — AI chat drawer kanan (bubble kanan bawah): sesi tersimpan (localStorage + sinkron server), dropdown riwayat, markdown via `client/lib/ai-markdown.js`, kartu persetujuan Batal/Setujui/Selalu izinkan (Selalu izinkan = mode Auto; chip di baris input untuk balik ke Setujui)
 - `client/components/context-menu.js` — Right-click menu with viewport boundary detection

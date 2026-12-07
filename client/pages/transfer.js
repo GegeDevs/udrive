@@ -1,4 +1,4 @@
-import { getAllTransfers, cancelTransfer, pauseTransfer, resumeTransfer, onTransferChange } from '../components/transfer-panel.js';
+import { getAllTransfers, cancelTransfer, pauseTransfer, resumeTransfer, onTransferChange, CHUNK_UPLOAD_MIN } from '../components/transfer-panel.js';
 
 export function renderTransferPage() {
   const main = document.getElementById('main-content');
@@ -77,7 +77,7 @@ function renderTransferItem(item) {
 
   const isActive = ['uploading', 'downloading', 'waiting'].includes(item.status);
   const isPaused = item.status === 'paused';
-  const isDownloading = item.status === 'downloading';
+  const isPausable = item.status === 'downloading' || (item.status === 'uploading' && (item.size || 0) >= CHUNK_UPLOAD_MIN);
 
   return `
     <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-3 flex items-center gap-3">
@@ -100,7 +100,7 @@ function renderTransferItem(item) {
         `}
       </div>
       <div class="flex items-center gap-1 shrink-0">
-        ${isDownloading ? `<button class="btn-page-pause btn-icon hover:bg-yellow-50 dark:hover:bg-yellow-900/20 text-yellow-500 transition-colors" data-id="${item.id}" title="Pause">
+        ${isPausable ? `<button class="btn-page-pause btn-icon hover:bg-yellow-50 dark:hover:bg-yellow-900/20 text-yellow-500 transition-colors" data-id="${item.id}" title="Pause">
           <span class="material-icons-outlined text-base">pause</span>
         </button>` : ''}
         ${isPaused ? `<button class="btn-page-resume btn-icon hover:bg-green-50 dark:hover:bg-green-900/20 text-green-500 transition-colors" data-id="${item.id}" title="Resume">

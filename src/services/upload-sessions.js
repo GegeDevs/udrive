@@ -26,6 +26,17 @@ export function takeUploadSession(id) {
   return session;
 }
 
+// Dipakai init supaya unggahan yang di-pause (atau gagal di tengah) melanjutkan
+// sesi Drive yang sama, bukan memulai dari nol. Kunci = clientKey acak per item
+// unggahan, jadi dua tab dengan nama file sama tidak bertabrakan.
+export function findUploadSession(match) {
+  for (const [id, session] of sessions) {
+    if (Date.now() - session.startedAt > SESSION_TTL) { sessions.delete(id); continue; }
+    if (match(session)) return { id, session };
+  }
+  return null;
+}
+
 export function dropUploadSession(id) {
   sessions.delete(id);
 }

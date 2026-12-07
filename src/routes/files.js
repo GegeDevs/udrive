@@ -6,7 +6,7 @@ import { getSharedFolderId as sharedFolderId } from '../services/shared-folder.j
 import { logActivity, logSystem } from '../services/logger.js';
 import { mapWithConcurrency, getConcurrencyLimit } from '../services/concurrency.js';
 import * as drive from '../services/google-drive.js';
-import { CHUNK_SIZE, createUploadSession, takeUploadSession, dropUploadSession } from '../services/upload-sessions.js';
+import { CHUNK_SIZE, createUploadSession, findUploadSession, takeUploadSession, dropUploadSession } from '../services/upload-sessions.js';
 import { registerJobHandler, enqueueJob, JobCancelled } from '../services/job-queue.js';
 
 const files = new Hono();
@@ -512,17 +512,23 @@ files.post('/upload/init', async (c) => {
 
   const db = c.get('db');
   const body = await c.req.json().catch(() => ({}));
-  const { name, type } = body;
+  const { name, type, clientKey } = body;
   const size = Number(body.size);
   const folderId = body.folderId || await sharedFolderId(db, user);
   if (!name || !Number.isFinite(size) || size <= 0) return c.json({ error: 'name and size are required' }, 400);
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
+  // Lanjutkan sesi Drive yang masih hidup untuk klien yang sama (pause/resume).
+  if (clientKey) {
+    const live = findUploadSession((x) => x.userId === user.id && x.clientKey === clientKey && x.name === name && x.size === size);
+    if (live) return c.json({ uploadId: live.id, chunkSize: CHUNK_SIZE });
+  }
+
   const target = await resolveUploadTarget(c, user, folderId, size);
   if (target.error) return c.json({ error: target.error.message }, target.error.status);
 
   const sessionUri = await drive.startResumableUpload(c.env, db, target.account.id, folderId, { name, type }, size);
-  const uploadId = createUploadSession({ sessionUri, accountId: target.account.id, userId: user.id, name, type, size, folderId });
+  const uploadId = createUploadSession({ sessionUri, accountId: target.account.id, userId: user.id, clientKey, name, type, size, folderId });
   return c.json({ uploadId, chunkSize: CHUNK_SIZE });
 });
 
