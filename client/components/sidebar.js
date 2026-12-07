@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { renderStorageBar } from './storage-bar.js';
-import { hasPageAccess, hasPermission, canUseFeature } from '../auth-state.js';
+import { hasPageAccess, hasPermission, canUseFeature, isTier2 } from '../auth-state.js';
 import { getTransferState, onTransferChange } from './transfer-panel.js';
 
 export async function renderSidebar() {
@@ -35,7 +35,8 @@ export function updateSidebarContent(sidebar, totalUsed, totalLimit, collapsed) 
   if (hasPageAccess('storage')) navItems.push({ path: '/storage', icon: 'pie_chart', label: 'Storage' });
   if (hasPageAccess('accounts')) navItems.push({ path: '/accounts', icon: 'people', label: 'Accounts' });
   if (hasPageAccess('settings')) navItems.push({ path: '/settings', icon: 'settings', label: 'Settings' });
-  if (hasPermission('admin:view_users')) navItems.push({ path: '/users', icon: 'admin_panel_settings', label: 'Users' });
+  // Tier 2 tak punya user untuk dikelola (hanya Tier 1 yang membuat akun)
+  if (hasPermission('admin:view_users') && !isTier2()) navItems.push({ path: '/users', icon: 'admin_panel_settings', label: 'Users' });
   if (hasPermission('admin:view_activity')) navItems.push({ path: '/activity', icon: 'history', label: 'Activity' });
   if (hasPermission('admin:view_logs')) navItems.push({ path: '/logs', icon: 'terminal', label: 'Logs' });
   if (hasPermission('admin:manage_api') && canUseFeature('api-access')) navItems.push({ path: '/api-access', icon: 'vpn_key', label: 'API Access' });

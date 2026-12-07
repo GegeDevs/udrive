@@ -23,7 +23,7 @@ import { renderFileSharePage, destroyFileSharePage } from './pages/file-share.js
 import { showLogoutModal } from './components/logout-modal.js';
 import { mountAiChat } from './components/ai-chat.js';
 import { api } from './api.js';
-import { setCurrentUser, hasPermission, hasPageAccess, canUseFeature } from './auth-state.js';
+import { setCurrentUser, hasPermission, hasPageAccess, canUseFeature, isTier2 } from './auth-state.js';
 import { loadTimeSettings } from './time-utils.js';
 
 initTheme();
@@ -103,7 +103,7 @@ async function initApp() {
       renderTrashPage();
     });
     registerRoute('/users', () => {
-      if (!hasPermission('admin:view_users')) { navigate('/'); return; }
+      if (!hasPermission('admin:view_users') || isTier2()) { navigate('/'); return; }
       renderUsersPage();
     });
     registerRoute('/activity', () => {
@@ -163,7 +163,7 @@ function initMobileNav() {
     if (path === '/storage' && !hasPageAccess('storage')) visible = false;
     if (path === '/accounts' && !hasPageAccess('accounts')) visible = false;
     if (path === '/settings' && !hasPageAccess('settings')) visible = false;
-    if (path === '/users' && !hasPermission('admin:view_users')) visible = false;
+    if (path === '/users' && (!hasPermission('admin:view_users') || isTier2())) visible = false;
     if (path === '/activity' && !hasPermission('admin:view_activity')) visible = false;
     if (path === '/logs' && !hasPermission('admin:view_logs')) visible = false;
     if (path === '/api-access' && (!hasPermission('admin:manage_api') || !canUseFeature('api-access'))) visible = false;
