@@ -17,7 +17,6 @@ import { renderTransferPage } from './pages/transfer.js';
 import { renderProgressPage } from './pages/progress.js';
 import { renderStoragePage } from './pages/storage.js';
 import { renderApiAccessPage } from './pages/api-access.js';
-import { renderApiDocsPage } from './pages/api-docs.js';
 import { renderSharePublicPage } from './pages/share-public.js';
 import { showLogoutModal } from './components/logout-modal.js';
 import { mountAiChat } from './components/ai-chat.js';
@@ -132,10 +131,6 @@ async function initApp() {
       if (!hasPermission('admin:manage_api') || !canUseFeature('api-access')) { navigate('/'); return; }
       renderApiAccessPage();
     });
-    registerRoute('/api-docs', () => {
-      if (!hasPermission('admin:view_api_docs') || !canUseFeature('api-docs')) { navigate('/'); return; }
-      renderApiDocsPage();
-    });
     registerRoute('/login', renderLoginPage);
 
     initRouter();
@@ -161,7 +156,6 @@ function initMobileNav() {
     if (path === '/activity' && !hasPermission('admin:view_activity')) visible = false;
     if (path === '/logs' && !hasPermission('admin:view_logs')) visible = false;
     if (path === '/api-access' && (!hasPermission('admin:manage_api') || !canUseFeature('api-access'))) visible = false;
-    if (path === '/api-docs' && (!hasPermission('admin:view_api_docs') || !canUseFeature('api-docs'))) visible = false;
     link.classList.toggle('hidden', !visible);
   });
 

@@ -140,7 +140,7 @@ The OAuth redirect URI is derived automatically from the request domain
 
 - Root of the deployment: sees every drive database
 - The only one that can create users (new users are Master Tier 2)
-- Access Activity logs, System logs, User management, API Access, and API Docs
+- Access Activity logs, System logs, User management, and API Access (keys, settings, endpoint docs, request tester)
 - Session never expires
 
 ### Master Tier 2

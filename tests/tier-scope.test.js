@@ -471,11 +471,11 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect((await req('GET', '/api/api-keys', { cookie: c2 })).status).toBe(200);
   expect(await v1Accounts(raw2)).toEqual(['baru@drive.test', 'owner2@drive.test']);
 
-  // Tier 1 mematikan API Access + API Docs untuk akun Tier 2 ini saja
-  r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: ['api-access', 'api-docs'] } });
+  // Tier 1 mematikan API Access untuk akun Tier 2 ini saja
+  r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: ['api-access'] } });
   expect(r.status).toBe(200);
-  expect(await featOf(idOf('tier2'), c1)).toEqual(['api-access', 'api-docs']); // tersimpan per akun
-  expect((await req('GET', '/api/users/me', { cookie: c2 })).data.restricted_features).toEqual(['api-access', 'api-docs']);
+  expect(await featOf(idOf('tier2'), c1)).toEqual(['api-access']); // tersimpan per akun
+  expect((await req('GET', '/api/users/me', { cookie: c2 })).data.restricted_features).toEqual(['api-access']);
   expect((await req('GET', '/api/api-keys', { cookie: c2 })).status).toBe(403);
   expect(await v1Accounts(raw2)).toEqual([]); // kunci API Tier 2 ikut mati
   expect((await req('GET', '/api/api-keys', { cookie: c1 })).status).toBe(200); // Tier 1 tetap

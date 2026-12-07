@@ -3,7 +3,7 @@ import { setCurrentUser, hasPermission, hasPageAccess, isTier2 } from '../client
 
 const ALL = [
   'drive:view', 'settings:view', 'settings:edit', 'settings:keepalive', 'settings:database',
-  'admin:view_users', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api', 'admin:view_api_docs'
+  'admin:view_users', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api'
 ];
 
 beforeEach(() => setCurrentUser(null));

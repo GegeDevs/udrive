@@ -6,7 +6,7 @@ import { logActivity } from '../services/logger.js';
 const users = new Hono();
 
 // Fitur non-wajib Tier 2 yang boleh dimatikan Tier 1 (wajib tak pernah masuk daftar ini)
-const TIER2_OPTIONAL = ['api-access', 'api-docs'];
+const TIER2_OPTIONAL = ['api-access'];
 
 // Tier 1 = tanpa induk, Tier 2 = master ber-induk
 function tierOf(u) {

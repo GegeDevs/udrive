@@ -40,7 +40,6 @@ export function updateSidebarContent(sidebar, totalUsed, totalLimit, collapsed) 
   if (hasPermission('admin:view_activity')) navItems.push({ path: '/activity', icon: 'history', label: 'Activity' });
   if (hasPermission('admin:view_logs')) navItems.push({ path: '/logs', icon: 'terminal', label: 'Logs' });
   if (hasPermission('admin:manage_api') && canUseFeature('api-access')) navItems.push({ path: '/api-access', icon: 'vpn_key', label: 'API Access' });
-  if (hasPermission('admin:view_api_docs') && canUseFeature('api-docs')) navItems.push({ path: '/api-docs', icon: 'menu_book', label: 'API Docs' });
 
   if (collapsed) {
     const percent = totalLimit > 0 ? Math.min((totalUsed / totalLimit) * 100, 100) : 0;

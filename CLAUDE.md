@@ -49,7 +49,7 @@ Production: access via `localhost:3000`.
 
 **Frontend** (`client/`): Vanilla JS SPA built with Vite + TailwindCSS v4.
 
-- Hash-based routing (`#/`, `#/accounts`, `#/settings`, `#/trash`, `#/storage`, `#/users`, `#/activity`, `#/logs`, `#/transfer`, `#/api-access`, `#/api-docs`, `#/login`, `/link/<token>` (publik))
+- Hash-based routing (`#/`, `#/accounts`, `#/settings`, `#/trash`, `#/storage`, `#/users`, `#/activity`, `#/logs`, `#/transfer`, `#/api-access`, `#/login`, `/link/<token>` (publik))
 - `client/main.js` — Auth flow (check setup → login → init app), route guards using hasPageAccess()
 - `client/auth-state.js` — Shared auth state: currentUser, hasPermission, hasPageAccess, PERMISSION_GROUPS
 - `client/time-utils.js` — Shared time formatting (timezone + 12/24h from settings)
@@ -63,7 +63,6 @@ Production: access via `localhost:3000`.
 - `client/pages/logs.js` — System log viewer with filters
 - `client/pages/transfer.js` — Transfer page: full list of uploads/downloads/transfers with controls
 - `client/pages/api-access.js` — API key management: keys tab + settings tab
-- `client/pages/api-docs.js` — API documentation page
 - `client/pages/share-public.js` — Halaman publik `/link/<token>` (share link per file)
 - `client/pages/login.js` — Login form
 - `client/pages/setup.js` — First-run wizard
@@ -117,7 +116,7 @@ trash: trash:view, trash:restore, trash:permanent_delete, trash:empty
 storage: storage:view
 accounts: accounts:view, accounts:view_email, accounts:add, accounts:remove, accounts:set_primary, accounts:refresh, accounts:import_export, accounts:color, accounts:clean_all
 settings: settings:view, settings:edit, settings:keepalive, settings:database
-admin: admin:view_users, admin:manage_users, admin:edit_permissions, admin:view_activity, admin:view_logs, admin:manage_api, admin:view_api_docs
+admin: admin:view_users, admin:manage_users, admin:edit_permissions, admin:view_activity, admin:view_logs, admin:manage_api
 ```
 
 Semua user adalah master → secara efektif selalu punya semua izin; sisa `user_permissions` hanya data lama. Old permission format (page:*, action:*) is auto-migrated on startup.
@@ -129,7 +128,7 @@ Satu deploy bisa menampung banyak "instance" UDrive: tiap master punya database 
 - Hanya dua tipe: **Master Tier 1** (`parent_id` NULL) dan **Master Tier 2** (`parent_id` = Tier 1). Tipe Slave sudah dihapus — login hanya untuk `role = 'master'` (`src/middleware/auth.js`), dan migrasi mengubah user Slave lama (`parent_id` terisi) menjadi Master Tier 2 tanpa menyentuh datanya.
 - Tier 1: root — melihat semua database drive dan satu-satunya yang bisa membuat akun (`POST /api/users`, `requireMaster`). Akun baru selalu Master Tier 2 di bawah pembuatnya.
 - Tier 2: master dengan `parent_id` = Tier 1. Database drive sendiri (`accounts.owner_id` = id-nya). **Izin sama dengan Tier 1** (semua permission); pemisahan hanya di level data. Tidak bisa membuat/menghapus user.
-- Fitur Tier 2: Tier 1 bisa mematikan fitur non-wajib (`api-access`, `api-docs`) PER AKUN lewat `PUT /api/users/:id/features` (kunci settings `tier2_disabled_features:<id>`, default semua aktif; kunci global lama tanpa `:id` tetap jadi fallback baca supaya pembatasan lama tak mendadak terbuka); fitur wajib (My Drive, Transfers, Progress, Trash, Accounts, Settings, Users, Activity, Logs) tak bisa dimatikan (ditolak 400). UI: kartu settings global dihapus — tombol `Fitur` di kartu Tier 2 membuka modal per akun; baris `GET /api/users` membawa `disabled_features`. Enforcement: `tier2DisabledFeatures()` di `src/middleware/auth.js` → middleware admin `api-keys`, sakelar `apiEnabledFor`, dan client `canUseFeature()` (sidebar + guard rute + `restricted_features` di `/me`). Karena semua user master ber-izin penuh, `user_permissions` hanya tersisa untuk data lama (endpoint izin per user sudah dibuang).
+- Fitur Tier 2: Tier 1 bisa mematikan fitur non-wajib (`api-access`) PER AKUN lewat `PUT /api/users/:id/features` (kunci settings `tier2_disabled_features:<id>`, default semua aktif; kunci global lama tanpa `:id` tetap jadi fallback baca supaya pembatasan lama tak mendadak terbuka); fitur wajib (My Drive, Transfers, Progress, Trash, Accounts, Settings, Users, Activity, Logs) tak bisa dimatikan (ditolak 400). UI: kartu settings global dihapus — tombol `Fitur` di kartu Tier 2 membuka modal per akun; baris `GET /api/users` membawa `disabled_features`. Enforcement: `tier2DisabledFeatures()` di `src/middleware/auth.js` → middleware admin `api-keys`, sakelar `apiEnabledFor`, dan client `canUseFeature()` (sidebar + guard rute + `restricted_features` di `/me`). Karena semua user master ber-izin penuh, `user_permissions` hanya tersisa untuk data lama (endpoint izin per user sudah dibuang).
 - Penyaringan query lewat `scoped(user, sql)`, `scopePredicate(user)` dan `createdFilter(user)` di `src/middleware/auth.js`. Background job membawa `ctx.user` dari pembuat job.
 - Folder bersama per pemilik: kunci settings `shared_folder_id:<owner_id>` (`src/services/shared-folder.js`); kunci legacy = Tier 1, tidak boleh terbaca Tier 2.
 - API key terikat pembuatnya (`api_keys.user_id`); API v1 menyaring folder/akun sesuai pemilik key. Key Tier 1/legacy = global.
