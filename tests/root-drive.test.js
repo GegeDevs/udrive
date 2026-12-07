@@ -172,6 +172,12 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
     const form = new FormData();
     form.append('file', new Blob(['hello'], { type: 'text/plain' }), 'baru.txt');
     form.append('folderId', 'root');
+    // Tanpa petunjuk akun: ditolak, bukan mendarat di akun acak.
+    const noHint = new FormData();
+    noHint.append('file', new Blob(['hello'], { type: 'text/plain' }), 'baru.txt');
+    noHint.append('folderId', 'root');
+    r = await req('POST', '/api/files/upload', { cookie: cRoot, form: noHint });
+    expect(r.status).toBe(400);
     r = await req('POST', `/api/files/upload?accountId=${accB}`, { cookie: cRoot, form });
     expect(r.status).toBe(200);
     expect(uploaded.auth).toBe('Bearer tok-b');

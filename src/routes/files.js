@@ -451,14 +451,21 @@ files.post('/upload', async (c) => {
   const buffer = await file.arrayBuffer();
   // Hanya Root Drive yang memilih akun sendiri (?accountId=). Di My Drive akun
   // ditentukan otomatis: primary dan pemilik Shared Folder tidak pernah dipakai.
-  const hint = c.req.query('accountId') ? await opAccountId(c, db, user) : null;
-  const account = hint
-    ? await db.prepare(scoped(user, 'SELECT id, email, storage_limit, storage_used FROM accounts WHERE id = ?')).bind(hint).first()
-    : await selectAccount(c.env, db, buffer.byteLength, user);
+  const hintParam = c.req.query('accountId');
+  const hintAccount = hintParam
+    ? await db.prepare(scoped(user, 'SELECT id, email, storage_limit, storage_used FROM accounts WHERE id = ?')).bind(hintParam).first()
+    : null;
+  // Isi Root Drive (folderId 'root') hanya boleh masuk ke akun yang sedang
+  // dikelola — tanpa petunjuk akun yang sah, unggahan ditolak, bukan jatuh ke
+  // akun lain atau ke folder bersama.
+  if (folderId === 'root' && !hintAccount) {
+    return c.json({ error: 'Root Drive upload requires the account being managed (accountId).' }, 400);
+  }
+  const account = hintAccount || await selectAccount(c.env, db, buffer.byteLength, user);
   if (!account) return c.json({ error: 'Insufficient storage across all accounts' }, 507);
   // Akun pilihan pengguna (Root Drive) tetap dicek live: kuota Google bisa
   // berubah sejak data terakhir disimpan.
-  if (hint) {
+  if (hintAccount) {
     const { limit, used } = await refreshAccountQuota(c.env, db, account);
     if (limit - used < buffer.byteLength) {
       return c.json({ error: `Not enough space on ${account.email}` }, 507);
