@@ -133,8 +133,8 @@ async function loadUsers() {
       <button class="btn-toggle-user btn-icon hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors ${user.disabled ? 'text-green-500' : 'text-gray-400'}" data-id="${user.id}" data-disabled="${user.disabled ? 1 : 0}" data-username="${escapeHtml(user.username)}" title="${user.disabled ? 'Enable user' : 'Disable user'}">
         <span class="material-icons-outlined text-base">${user.disabled ? 'person_check' : 'person_off'}</span>
       </button>`;
-    // Tier 1 = akar instance, tak bisa dihapus
-    const deleteBtn = (user) => user.tier === 1 ? '' : `
+    // Tier 1 = akar instance (dan diri sendiri) tak bisa dihapus
+    const deleteBtn = (user) => (user.tier === 1 || user.id === me?.id) ? '' : `
       <button class="btn-delete-user btn-icon hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500 transition-colors" data-id="${user.id}" data-username="${escapeHtml(user.username)}" title="Delete user">
         <span class="material-icons-outlined text-base">delete</span>
       </button>`;
@@ -154,7 +154,7 @@ async function loadUsers() {
             </div>
             <div class="text-xs text-gray-500 dark:text-gray-400 mb-3">Full access</div>
             <div class="flex flex-wrap items-center gap-2 mt-auto pt-1">
-              ${user.parent_id != null ? `<button class="btn-chip btn-tier2-features whitespace-nowrap" data-id="${user.id}">Fitur</button>` : ''}
+              ${user.parent_id != null && me?.parent_id == null ? `<button class="btn-chip btn-tier2-features whitespace-nowrap" data-id="${user.id}">Fitur</button>` : ''}
               <span class="flex items-center gap-1 ml-auto">
                 ${iconBtn('btn-rename', 'edit', user, 'Change username')}
                 ${iconBtn('btn-change-pw', 'key', user, 'Change password')}
