@@ -31,8 +31,8 @@ export async function reservedUploadAccountIds(env, db, user = null) {
 
 // Pilih akun yang benar-benar punya ruang untuk file sebesar fileSize, urut dari
 // sisa ruang terbesar menurut DB lalu diverifikasi live ke Drive.
-export async function selectAccount(env, db, fileSize, user = null) {
-  const excluded = await reservedUploadAccountIds(env, db, user);
+export async function selectAccount(env, db, fileSize, user = null, extraExclude = []) {
+  const excluded = [...new Set([...await reservedUploadAccountIds(env, db, user), ...extraExclude.map(Number)])];
   const { results } = await db.prepare(
     scoped(user, 'SELECT * FROM accounts WHERE is_primary = 0'
       + (excluded.length ? ` AND id NOT IN (${excluded.join(',')})` : '')

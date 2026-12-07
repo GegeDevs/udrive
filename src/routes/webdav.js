@@ -9,6 +9,7 @@ const PROPFIND_CAP = 1000;
 
 import { scoped } from '../middleware/auth.js';
 import { getSharedFolderId } from '../services/shared-folder.js';
+import { selectAccount } from '../services/account-selector.js';
 async function getPrimaryAccountId(db, user) {
   const row = await db.prepare(scoped(user, 'SELECT id FROM accounts WHERE is_primary = 1')).first();
   return row?.id || null;
@@ -77,6 +78,21 @@ webdav.use('*', async (c, next) => {
 });
 
 // ---------- helpers ----------
+
+// WebDAV uploads follow the My Drive rule: the primary account and the shared
+// folder's owner only create folders, so new files go to another account that
+// still has room and can write into the shared folder.
+async function pickUploadAccount(env, db, user, rootId, size) {
+  const tried = [];
+  // shortcut: 3 candidate accounts at most, so one slow probe cannot stall a PUT.
+  for (let i = 0; i < 3; i++) {
+    const account = await selectAccount(env, db, size, user, tried);
+    if (!account) return null;
+    if (await drive.ensureAccountFolderAccess(env, db, account.id, rootId, user)) return account;
+    tried.push(account.id);
+  }
+  return null;
+}
 
 async function getRoot(c) {
   const db = c.get('db');
@@ -275,14 +291,21 @@ webdav.put('/*', async (c) => {
 
   const existing = await resolvePath(env, db, accountId, rootId, path);
   const buffer = Buffer.from(await c.req.raw.arrayBuffer());
+  // File baru dipilihkan akun beruang lega, bukan primary/pemilik Shared Folder.
+  const account = await pickUploadAccount(env, db, c.get('user'), rootId, buffer.byteLength);
+  if (!account) return c.body(null, 507);
   // Drive has no simple in-place overwrite in our helper, so remove first.
   if (existing && existing.mimeType !== FOLDER_MIME) {
     await drive.deleteFile(env, db, accountId, existing.id);
   }
-  await drive.uploadFile(env, db, accountId, parent.id, buffer, {
+  const result = await drive.uploadFile(env, db, account.id, parent.id, buffer, {
     name,
     type: c.req.header('Content-Type') || 'application/octet-stream',
   });
+  await db.prepare("UPDATE accounts SET storage_used = storage_used + ?, updated_at = datetime('now') WHERE id = ?")
+    .bind(buffer.byteLength, account.id).run();
+  await db.prepare('INSERT OR REPLACE INTO file_owners (file_id, account_id) VALUES (?, ?)')
+    .bind(result.id, account.id).run();
   return c.body(null, existing ? 204 : 201);
 });
 
@@ -375,7 +398,10 @@ webdav.on('COPY', '/*', async (c) => {
   const parent = await destinationParent(env, db, accountId, rootId, dstRaw);
   if (!parent) return c.body(null, 409);
 
-  const result = await drive.copyFile(env, db, accountId, src.id, parent.id);
+  // Salinan = file baru: akunnya juga dipilih, bukan primary.
+  const account = await pickUploadAccount(env, db, c.get('user'), rootId, src.size || 0);
+  if (!account) return c.body(null, 507);
+  const result = await drive.copyFile(env, db, account.id, src.id, parent.id);
   const dstName = dstRaw.split('/').filter(Boolean).pop();
   if (dstName && dstName !== src.name && result?.id) {
     await drive.renameFile(env, db, accountId, result.id, dstName);
