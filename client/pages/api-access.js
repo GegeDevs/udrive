@@ -505,6 +505,50 @@ aws --endpoint-url ${base} s3 cp file.zip s3://udrive/</pre>
       </div>
 
       <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
+        <h3 class="text-sm font-semibold mb-2">Template rclone (disarankan)</h3>
+        <p class="text-xs text-gray-600 dark:text-gray-400 mb-2">Ganti <code>udrive_...</code> dengan API key. Parameter di template ini sudah dipilih supaya lolos batas Cloudflare (100 MB per request, timeout origin ~100 s) dan tidak memicu pemeriksaan bucket yang tidak dilayani server.</p>
+        <pre class="text-[11px] bg-gray-200 dark:bg-gray-700 rounded p-2 overflow-x-auto"># 1) buat remote (sekali saja)
+rclone config create udrive s3 \\
+  provider Other \\
+  endpoint ${base} \\
+  force_path_style true \\
+  v2_auth false \\
+  access_key_id udrive_... \\
+  secret_access_key x
+
+# 2) salin atau sinkronkan
+rclone copy ./folder udrive:udrive/backup \\
+  --s3-upload-cutoff 50M \\
+  --s3-chunk-size 25M \\
+  --s3-upload-concurrency 2 \\
+  --transfers 1 \\
+  --s3-no-check-bucket \\
+  --retries 5 --low-level-retries 10 \\
+  --timeout 5m --contimeout 1m \\
+  --progress --stats 5s
+
+# 3) periksa isi dan total ukuran
+rclone ls udrive:udrive
+rclone size udrive:udrive
+
+# 4) mount (opsional; tulis dulu ke cache lokal)
+rclone mount udrive:udrive /mnt/udrive \\
+  --vfs-cache-mode writes \\
+  --vfs-cache-max-size 2G \\
+  --s3-upload-cutoff 50M \\
+  --s3-chunk-size 25M \\
+  --transfers 1</pre>
+        <ul class="text-xs text-gray-600 dark:text-gray-400 space-y-1 list-disc pl-4 mt-2">
+          <li><code>--s3-upload-cutoff 50M --s3-chunk-size 25M</code> — berkas di atas 50 MB dikirim sebagai multipart 25 MB; tiap request jauh di bawah 100 MB dan selesai sebelum timeout origin.</li>
+          <li><code>--s3-upload-concurrency 2</code> — dua bagian paralel. Naikkan hanya kalau uplink cepat; tiap bagian tetap 25 MB.</li>
+          <li><code>--transfers 1</code> — satu berkas sekaligus, supaya beberapa unggahan besar tidak berebut jalur 100 MB.</li>
+          <li><code>--s3-no-check-bucket</code> — UDrive tidak melayani HeadBucket dan CreateBucket tidak membuat apa pun; tanpa flag ini rclone mengira bucket belum ada.</li>
+          <li><code>--retries 5 --low-level-retries 10 --timeout 5m --contimeout 1m</code> — menahan Error 524/522 Cloudflare dan koneksi putus di tengah bagian.</li>
+          <li><code>--vfs-cache-mode writes</code> — aplikasi yang menulis berkas bertahap tidak gagal; rclone menyatukan di cache lalu mengunggah utuh.</li>
+        </ul>
+      </div>
+
+      <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
         <h3 class="text-sm font-semibold mb-2">Catatan</h3>
         <ul class="text-xs text-gray-600 dark:text-gray-400 space-y-1 list-disc pl-4">
           <li>Complete tidak lagi menyatukan bagian di memori: tiap bagian di-append ke satu sesi resumable Drive, jadi file besar aman dari segi RAM server.</li>

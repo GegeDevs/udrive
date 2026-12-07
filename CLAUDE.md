@@ -65,7 +65,7 @@ Production: access via `localhost:3000`.
 - `client/pages/activity.js` — Activity log viewer with filters
 - `client/pages/logs.js` — System log viewer with filters
 - `client/pages/transfer.js` — Transfer page: full list of uploads/downloads/transfers with controls
-- `client/pages/api-access.js` — halaman API Access, 5 tab: API Keys, Settings, Endpoints (docs REST + isi cURL), S3 (bucket/auth/contoh rclone & aws cli + daftar endpoint S3), Test (penguji request)
+- `client/pages/api-access.js` — halaman API Access, 5 tab: API Keys, Settings, Endpoints (docs REST + isi cURL), S3 (bucket/auth/contoh rclone & aws cli, template rclone berparameter --s3-upload-cutoff 50M/--s3-chunk-size 25M/--s3-no-check-bucket, daftar endpoint S3), Test (penguji request)
 - `client/pages/share-public.js` — Halaman publik `/link/<token>` (share link per file). Unggah ke folder share: file < 8 MB satu request ke `POST /link/<token>/upload`, file ≥ 8 MB dipecah klien lewat `POST /link/<token>/upload/init` + `PUT /link/<token>/upload/chunk` + `GET /link/<token>/upload/status` (sesi terikat token link; sandi/izin dicek tiap request)
 - `client/pages/login.js` — Login form
 - `client/pages/setup.js` — First-run wizard
