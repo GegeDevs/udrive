@@ -17,7 +17,6 @@ Unified Google Drive Manager — pool multiple free Google Drive accounts (15GB 
 - **Auto Storage Distribution** — Automatically selects an account with available space when uploading
 - **Multi-Account Management** — Add accounts via OAuth or import/export rclone config
 - **Shared Folder Concept** — One primary account shares a folder with all other accounts; all operations happen inside that shared space
-- **File Sharing** — Public file upload/download with expiry, optional password protection, and auto-cleanup
 - **Grid/List View** — Toggle between table and card view with lazy-loaded image thumbnails
 - **File Preview** — View images, play videos with range request support, and read text files inline
 - **Multi-Select** — Ctrl+Click, Shift+Click, or mobile long-press for bulk actions
@@ -31,6 +30,7 @@ Unified Google Drive Manager — pool multiple free Google Drive accounts (15GB 
 - **Account Colors** — Unique color per account card
 - **Database Export/Import** — Migrate data between native or Docker deployments
 - **API Access** — Public REST API with key-based auth, per-key permissions, rate limiting, and management UI
+- **S3 API** — Path-style S3 at `/s3` (bucket `udrive` = Shared Folder), usable from rclone, s3fs, and aws cli; single PUT plus multipart upload
 - **Docker/Native Deployment** — Runs as a Bun app with SQLite persistence
 
 ## Tech Stack

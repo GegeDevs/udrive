@@ -44,6 +44,7 @@ Production: access via `localhost:3000`.
 - `src/routes/logs.js` — System log listing with filters
 - `src/routes/api-keys.js` — API key management (CRUD, settings)
 - `src/routes/api-v1.js` — Public API endpoints (auth via API key, rate limited)
+- `src/routes/s3.js` — S3 subset path-style di `/s3` (bucket tunggal `udrive` = Shared Folder, key = path). Auth: API key dipakai sebagai `access_key_id` (SigV4 tidak diverifikasi, `secret_access_key` bebas karena server hanya simpan hash). Handles: ListBuckets/ListObjectsV2, PUT/GET(Range)/HEAD/DELETE objek, CreateBucket no-op, multipart upload (bagian staging di `data/s3mpu`, disatukan saat Complete). Upload memakai `selectAccount` + `ensureAccountFolderAccess` seperti WebDAV
 - `src/routes/storage.js` — Statistik My Drive: `GET /api/storage/stats` (total kuota/pemakaian/file dari DB + rincian per akun, disaring `scoped(user)`) dan `GET /api/storage/extensions` + `POST /api/storage/extensions/scan` (pindai pohon folder bersama, hitung 10 ekstensi terbanyak; hasil di-cache 10 menit per pemilik). Izin `storage:view`
 - `src/routes/ai.js` — AI chat: OpenAI-compatible tool-calling loop over the Drive services (`/api/ai/chat`, `/execute`, `/config`, `/history` + `/history/sessions/:id/messages`), tools gated by the caller's drive permissions; hasil pencarian/daftar disertai link UDrive (`#/?folderId=<id>`) yang dibuka di tab sama. Riwayat = sesi append-only (`ai_chat_sessions` + `ai_messages.session_id/client_id`); percakapan dimiliki client, server hanya menyimpan salinan
 
@@ -75,6 +76,7 @@ Production: access via `localhost:3000`.
 
 **Key design decisions:**
 - Docker/native Bun is the only supported runtime.
+- Endpoint protokol file: WebDAV (`/webdav`, Basic/Bearer/session) dan S3 path-style (`/s3`, API key sebagai access key). Keduanya berbagi Shared Folder yang sama, jadi bucket = folder bersama dan folder WebDAV = folder S3.
 - Fitur File Share (unggah/halaman publik + admin + cleanup) sudah dihapus; yang tersisa hanya Share Link per file di My Drive (`/link/<token>`).
 - DB abstraction: `src/db/local.js` wraps bun:sqlite with an async API so route code can consistently use `prepare().bind().first/all/run()`.
 - All routes use `c.get('db')` for database and `c.env` for Google credentials.

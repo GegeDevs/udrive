@@ -14,6 +14,7 @@ import jobsRoutes from './routes/jobs.js';
 import storageRoutes from './routes/storage.js';
 import aiRoutes from './routes/ai.js';
 import webdavRoutes from './routes/webdav.js';
+import s3Routes from './routes/s3.js';
 import { shareLinkPublic, shareLinkAdmin } from './routes/share-links.js';
 
 export function createApp(db, envVars = null) {
@@ -64,6 +65,9 @@ export function createApp(db, envVars = null) {
   // WebDAV (RFC 4918 subset) — mount outside /api so WebDAV clients can use it
   // directly. Auth is handled inside the sub-app (session token / Basic).
   app.route('/webdav', webdavRoutes);
+  // S3 subset (path-style) — sama seperti WebDAV, auth di dalam sub-app pakai
+  // API key (udrive_...) sebagai access key.
+  app.route('/s3', s3Routes);
 
   // Short download link
   app.get('/dlink/:token', async (c, next) => {

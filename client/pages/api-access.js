@@ -400,6 +400,13 @@ function renderDocsTab() {
         <h3 class="text-sm font-semibold mb-2">Rate Limiting</h3>
         <p class="text-xs text-gray-600 dark:text-gray-400">Responses include rate limit headers: <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>, <code>X-RateLimit-Reset</code>. Exceeding the limit returns <code>429 Too Many Requests</code>.</p>
       </div>
+      <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
+        <h3 class="text-sm font-semibold mb-2">S3</h3>
+        <p class="text-xs text-gray-600 dark:text-gray-400">Path-style S3 di <code>/s3</code>. Bucket tunggal <code>udrive</code> = Shared Folder; key = path file. Pakai API key sebagai <code>access_key_id</code>, <code>secret_access_key</code> diisi apa saja (kunci server hanya menyimpan hash).</p>
+        <pre class="text-[11px] bg-gray-200 dark:bg-gray-700 rounded p-2 mt-2 overflow-x-auto">rclone config create udrive s3 provider Other endpoint ${location.origin}/s3 force_path_style true v2_auth false access_key_id udrive_... secret_access_key x
+rclone ls udrive:udrive
+aws --endpoint-url ${location.origin}/s3 s3 ls s3://udrive/</pre>
+      </div>
       ${API_DOCS.map(group => `
         <div>
           <h3 class="text-lg font-semibold mb-3">${group.group}</h3>
