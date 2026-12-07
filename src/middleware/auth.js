@@ -12,8 +12,7 @@ const ALL_PERMISSIONS = [
   'accounts:view', 'accounts:view_email', 'accounts:add', 'accounts:remove', 'accounts:set_primary',
   'accounts:refresh', 'accounts:import_export', 'accounts:color', 'accounts:clean_all',
   'settings:view', 'settings:edit', 'settings:keepalive', 'settings:database',
-  'admin:view_users', 'admin:manage_users', 'admin:edit_permissions', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api', 'admin:view_api_docs',
-  'share:view', 'share:manage', 'share:settings'
+  'admin:view_users', 'admin:manage_users', 'admin:edit_permissions', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api', 'admin:view_api_docs'
 ];
 
 const PERMISSION_GROUPS = {
@@ -22,8 +21,7 @@ const PERMISSION_GROUPS = {
   storage: ['storage:view'],
   accounts: ['accounts:view', 'accounts:view_email', 'accounts:add', 'accounts:remove', 'accounts:set_primary', 'accounts:refresh', 'accounts:import_export', 'accounts:color', 'accounts:clean_all'],
   settings: ['settings:view', 'settings:edit', 'settings:keepalive', 'settings:database'],
-  admin: ['admin:view_users', 'admin:manage_users', 'admin:edit_permissions', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api', 'admin:view_api_docs'],
-  share: ['share:view', 'share:manage', 'share:settings']
+  admin: ['admin:view_users', 'admin:manage_users', 'admin:edit_permissions', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api', 'admin:view_api_docs']
 };
 
 export function hasPageAccess(permissions, page) {
@@ -54,7 +52,7 @@ export async function authenticate(db, request) {
   return user;
 }
 
-// Baris yang dibuat user (share, share-link): Tier2 hanya melihat miliknya.
+// Baris yang dibuat user (share-link): Tier2 hanya melihat miliknya.
 // Mengembalikan [sql, args] untuk disisipkan ke query.
 export function createdFilter(user) {
   if (user?.parent_id) return ['WHERE created_by = ?', [user.id]];
@@ -69,7 +67,7 @@ export function accountScope(user) {
 }
 
 // id pemilik database drive milik user sendiri (owner_id akun + kunci settings per pemilik)
-// Predikat WHERE untuk baris yang menunjuk akun drive (mis. shared_files).
+// Predikat WHERE untuk baris yang menunjuk akun drive (mis. share_links).
 // Tier 1/system -> '1=1' (tanpa penyaringan).
 export function scopePredicate(user, column = 'account_id') {
   const owner = accountScope(user);

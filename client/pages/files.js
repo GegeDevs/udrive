@@ -1077,7 +1077,7 @@ function showFileContextMenu(x, y, dataset) {
     }
   }
 
-  if (hasPermission('share:manage')) {
+  if (hasPermission('drive:view')) { // Share link
     items.push({ icon: 'link', label: 'Share link', action: 'share', handler: () => showShareLinkModal(dataset.id, dataset.name, dataset.mime) });
   }
 

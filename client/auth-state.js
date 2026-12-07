@@ -6,8 +6,7 @@ const PERMISSION_GROUPS = {
   storage: ['storage:view'],
   accounts: ['accounts:view', 'accounts:view_email', 'accounts:add', 'accounts:remove', 'accounts:set_primary', 'accounts:refresh', 'accounts:import_export', 'accounts:color', 'accounts:clean_all'],
   settings: ['settings:view', 'settings:edit', 'settings:keepalive', 'settings:database'],
-  admin: ['admin:view_users', 'admin:manage_users', 'admin:edit_permissions', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api', 'admin:view_api_docs'],
-  share: ['share:view', 'share:manage', 'share:settings']
+  admin: ['admin:view_users', 'admin:manage_users', 'admin:edit_permissions', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api', 'admin:view_api_docs']
 };
 
 export function setCurrentUser(user) {

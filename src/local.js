@@ -7,7 +7,6 @@ import 'dotenv/config';
 import { createApp } from './app.js';
 import { getDB, initDB } from './db/index.js';
 import { initKeepAliveScheduler } from './services/keep-alive-scheduler.js';
-import { initShareCleanupScheduler } from './services/share-cleanup-scheduler.js';
 import { initAccountsStorageScheduler } from './services/accounts-storage-scheduler.js';
 import { initJobQueue } from './services/job-queue.js';
 import { getAppConfig } from './services/app-config.js';
@@ -22,9 +21,7 @@ await initDB(db);
 // Create app with env injection
 const envVars = {
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
-  GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
-  TURNSTILE_SITE_KEY: process.env.TURNSTILE_SITE_KEY || '',
-  TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY || ''
+  GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET
 };
 
 const app = createApp(db, envVars);
@@ -51,11 +48,6 @@ await initJobQueue(db, async () => ({ ...envVars, ...(await getAppConfig(db)) })
 // and is rescheduled immediately when the setting changes via the API)
 // OAuth credentials are resolved fresh from the DB on every run.
 initKeepAliveScheduler(db, {});
-
-// Share cleanup scheduler (configurable interval, re-read from the DB on
-// every cycle so setting changes apply without restart); OAuth credentials
-// resolved fresh from the DB (settings win over .env) on every run
-initShareCleanupScheduler(db);
 
 // Refresh each account's Drive storage numbers in the background when they are
 // older than 10 minutes, so the Accounts page is not stale.

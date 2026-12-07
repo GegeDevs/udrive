@@ -6,9 +6,7 @@
 
 export const CONFIG_KEYS = {
   google_client_id: 'GOOGLE_CLIENT_ID',
-  google_client_secret: 'GOOGLE_CLIENT_SECRET',
-  turnstile_site_key: 'TURNSTILE_SITE_KEY',
-  turnstile_secret_key: 'TURNSTILE_SECRET_KEY'
+  google_client_secret: 'GOOGLE_CLIENT_SECRET'
 };
 
 const KEY_LIST = Object.keys(CONFIG_KEYS).map(k => `'${k}'`).join(', ');

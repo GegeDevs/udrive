@@ -408,9 +408,9 @@ export async function sharedFolderOwnerAccountId(env, db, folderId, user = null)
 // Delete everything inside the shared folder (recursively, including trashed
 // items). Each item is deleted with the token of the account that owns it, so
 // files stay owner-deleted instead of being removed by one account. The shared
-// folder itself is kept. When excludeFolderId is set (the File Share folder),
+// folder itself is kept.
 // that folder and everything inside it is kept.
-export async function cleanSharedFolderContents(env, db, accountId, folderId, excludeFolderId) {
+export async function cleanSharedFolderContents(env, db, accountId, folderId) {
   const listHeaders = await getAuthHeaders(env, db, accountId);
   const errors = [];
   let deleted = 0;
@@ -447,7 +447,6 @@ export async function cleanSharedFolderContents(env, db, accountId, folderId, ex
           const data = await res.json();
           for (const f of data.files || []) {
             // Folder File Share beserta isinya tidak disentuh.
-            if (excludeFolderId && (f.id === excludeFolderId || (f.parents || []).includes(excludeFolderId))) continue;
             items.push({ ...f, level: node.level + 1 });
             if (f.mimeType === FOLDER_MIME) next.push({ id: f.id, level: node.level + 1 });
           }

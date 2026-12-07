@@ -152,21 +152,14 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   // (sudah tertulis oleh PUT di langkah 8, meski validasi Drive menolak 400)
   expect(t2Settings.shared_folder_id).toBe('FOLDER_TIER2');
 
-  // 10. Share (file share + share link) ikut database drive miliknya
-  const acc1Id = t1AccountId;
+  // 10. Share link ikut database drive miliknya
   const acc2Id = (await req('GET', '/api/accounts', { cookie: c2 })).data[0].id;
-  const addShare = (shareId, accountId) => db.prepare(
-    `INSERT INTO shared_files (share_id, file_name, file_size, drive_file_id, account_id, expiry_days, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, 7, datetime('now', '+7 days'), datetime('now'))`
-  ).bind(shareId, `${shareId}.txt`, 10, `file-${shareId}`, accountId).run();
-  await addShare('share-t1', acc1Id);
-  await addShare('share-t2', acc2Id);
 
   const addLink = (token, accountId, createdBy) => db.prepare(
     `INSERT INTO share_links (token, resource_type, account_id, drive_file_id, name, permissions, created_by)
      VALUES (?, 'file', ?, ?, ?, '["read"]', ?)`
   ).bind(token, accountId, `file-${token}`, `${token}.txt`, createdBy).run();
-  await addLink('link-t1', acc1Id, idOf('tier1'));
+  await addLink('link-t1', t1AccountId, idOf('tier1'));
   await addLink('link-t2', acc2Id, idOf('tier2'));
 
   const shareIds = async (cookie, path) => {
@@ -175,8 +168,6 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
     return rows.map(x => x.shareId ?? x.token).sort();
   };
 
-  expect(await shareIds(c1, '/api/share/list')).toEqual(['share-t1', 'share-t2']);
-  expect(await shareIds(c2, '/api/share/list')).toEqual(['share-t2']);
   expect(await shareIds(c1, '/api/share-links')).toEqual(['link-t1', 'link-t2']);
   expect(await shareIds(c2, '/api/share-links')).toEqual(['link-t2']);
 
@@ -477,26 +468,22 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   expect((await req('GET', '/api/users/me', { cookie: c2 })).data.restricted_features).toEqual([]);
 
   // default: semua fitur non-wajib aktif untuk Tier 2
-  expect((await req('GET', '/api/share/list', { cookie: c2 })).status).toBe(200);
-  expect((await req('GET', '/api/share/list', { cookie: c1 })).status).toBe(200);
   expect((await req('GET', '/api/api-keys', { cookie: c2 })).status).toBe(200);
   expect(await v1Accounts(raw2)).toEqual(['baru@drive.test', 'owner2@drive.test']);
 
-  // Tier 1 mematikan API Access + File Share untuk akun Tier 2 ini saja
-  r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: ['api-access', 'file-share'] } });
+  // Tier 1 mematikan API Access + API Docs untuk akun Tier 2 ini saja
+  r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: ['api-access', 'api-docs'] } });
   expect(r.status).toBe(200);
-  expect(await featOf(idOf('tier2'), c1)).toEqual(['api-access', 'file-share']); // tersimpan per akun
-  expect((await req('GET', '/api/users/me', { cookie: c2 })).data.restricted_features).toEqual(['api-access', 'file-share']);
+  expect(await featOf(idOf('tier2'), c1)).toEqual(['api-access', 'api-docs']); // tersimpan per akun
+  expect((await req('GET', '/api/users/me', { cookie: c2 })).data.restricted_features).toEqual(['api-access', 'api-docs']);
   expect((await req('GET', '/api/api-keys', { cookie: c2 })).status).toBe(403);
   expect(await v1Accounts(raw2)).toEqual([]); // kunci API Tier 2 ikut mati
   expect((await req('GET', '/api/api-keys', { cookie: c1 })).status).toBe(200); // Tier 1 tetap
-  expect((await req('GET', '/api/share/list', { cookie: c1 })).status).toBe(200);
 
   // Tier 1 menyalakan lagi semua fitur akun itu
   r = await req('PUT', `/api/users/${idOf('tier2')}/features`, { cookie: c1, body: { disabled: [] } });
   expect(r.status).toBe(200);
   expect((await req('GET', '/api/api-keys', { cookie: c2 })).status).toBe(200);
   expect(await v1Accounts(raw2)).toEqual(['baru@drive.test', 'owner2@drive.test']);
-  expect((await req('GET', '/api/share/list', { cookie: c2 })).status).toBe(200);
 
 }, 30000);

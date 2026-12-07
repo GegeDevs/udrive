@@ -95,11 +95,10 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
   const accT2 = await addAccount(t2Id, 't2@drive.test', 'tok-t2', { primary: true });
 
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('shared_folder_id', 'SHARED')").run();
-  await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('share_folder_id', 'SHARE')").run();
 
   const tree = {
     root: [folder('SHARED', 'Shared UDrive'), file('B1', 'b1.txt')],
-    SHARED: [file('S1', 's1.txt'), folder('SHARE', 'File Share')],
+    SHARED: [file('S1', 's1.txt'), folder('X9', 'lain.txt')],
     SUBF: [file('C1', 'c1.txt')]
   };
 
@@ -130,9 +129,9 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
     expect(r.data.map(f => f.name)).toEqual(['b1.txt']);
     expect(calls.at(-1).auth).toBe('Bearer tok-b');
 
-    // Subfolder: hanya folder File Share yang tetap disembunyikan.
+    // Subfolder Shared Folder: tak ada yang disembunyikan di dalamnya.
     r = await req('GET', `/api/files?root=1&accountId=${accB}&folderId=SHARED`, { cookie: cRoot });
-    expect(r.data.map(f => f.name)).toEqual(['s1.txt']);
+    expect(r.data.map(f => f.name)).toEqual(['s1.txt', 'lain.txt']);
 
     // Master Tier 2 tak bisa memakai akun Tier 1 lewat petunjuk → jatuh ke akun sendiri.
     r = await req('GET', `/api/files?root=1&accountId=${accA}`, { cookie: cT2 });
@@ -144,11 +143,9 @@ test('Root Drive: daftar per akun, Shared Folder disembunyikan, petunjuk akun di
     expect(r.status).toBe(200);
     expect(calls.at(-1).auth).toBe('Bearer tok-t2');
 
-    // Mode biasa (tanpa root=1): folder File Share juga disembunyikan, termasuk
-    // untuk semua master.
+    // Mode biasa (tanpa root=1): isi Shared Folder tampil apa adanya.
     r = await req('GET', '/api/files', { cookie: cRoot });
-    expect(r.data.map(f => f.name)).toEqual(['s1.txt']);
-    expect(r.data.map(f => f.id)).not.toContain('SHARE');
+    expect(r.data.map(f => f.name)).toEqual(['s1.txt', 'lain.txt']);
     expect(decodeURIComponent(calls.at(-1).url)).toContain("'SHARED' in parents");
 
     // Pratinjau (dan thumbnail) memakai akun Root Drive lewat petunjuk ?accountId=.

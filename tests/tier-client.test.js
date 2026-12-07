@@ -3,8 +3,7 @@ import { setCurrentUser, hasPermission, hasPageAccess, isTier2 } from '../client
 
 const ALL = [
   'drive:view', 'settings:view', 'settings:edit', 'settings:keepalive', 'settings:database',
-  'admin:view_users', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api', 'admin:view_api_docs',
-  'share:view'
+  'admin:view_users', 'admin:view_activity', 'admin:view_logs', 'admin:manage_api', 'admin:view_api_docs'
 ];
 
 beforeEach(() => setCurrentUser(null));
@@ -28,7 +27,6 @@ test('Master Tier 2 = Tier 1 dari sisi izin (akses semua fitur)', () => {
   expect(hasPageAccess('drive')).toBe(true);
   expect(hasPageAccess('settings')).toBe(true);
   expect(hasPageAccess('admin')).toBe(true);
-  expect(hasPageAccess('share')).toBe(true);
 });
 
 test('hanya Master Tier 1 dan Tier 2 sebagai tipe akun', () => {

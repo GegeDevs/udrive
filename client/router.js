@@ -23,7 +23,12 @@ function handleRoute() {
     currentCleanup = null;
   }
 
-  const handler = routes[path] || routes['/'];
+  // Path tak dikenal (mis. rute lama yang sudah dihapus) → normalisasi URL
+  if (!routes[path]) {
+    window.location.hash = '/';
+    return;
+  }
+  const handler = routes[path];
   if (handler) {
     const cleanup = handler();
     if (typeof cleanup === 'function') {

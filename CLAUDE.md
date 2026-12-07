@@ -16,7 +16,7 @@ bun run build    # Build frontend to dist/
 bun start        # Production server (Hono on Bun, serves dist/)
 ```
 
-Development: access via `localhost:5173` (Vite proxies /api/, /auth/, /dlink/, and /share/ to :3000).
+Development: access via `localhost:5173` (Vite proxies /api/, /auth/, /dlink/, and /link/ to :3000).
 Production: access via `localhost:3000`.
 
 ## Architecture
@@ -24,7 +24,7 @@ Production: access via `localhost:3000`.
 **Backend** (`src/`): Hono framework on Bun.
 
 - `src/app.js` — Hono app factory, accepts DB getter and env vars, mounts all routes
-- `src/local.js` — Bun entry point for native/Docker, uses @hono/node-server + bun:sqlite, serves `dist/`, runs keep-alive and share cleanup schedulers
+- `src/local.js` — Bun entry point for native/Docker, uses @hono/node-server + bun:sqlite, serves `dist/`, runs keep-alive and storage schedulers
 - `src/db/index.js` — SQLite DB factory + initDB (creates tables, runs migrations, migrates old permissions)
 - `src/db/local.js` — bun:sqlite wrapper with async prepare/bind/first/all/run API
 - `src/middleware/auth.js` — Session auth: authenticate, requireAuth, requireMaster, requirePermission, hasPageAccess, createSession, deleteSession. Exports ALL_PERMISSIONS and PERMISSION_GROUPS
@@ -34,7 +34,6 @@ Production: access via `localhost:3000`.
 - `src/services/password.js` — PBKDF2 password hashing (Web Crypto API)
 - `src/services/account-selector.js` — Picks non-primary account with most available space
 - `src/services/keep-alive.js` — Upload+delete temp file per account to maintain activity
-- `src/services/share-cleanup.js` — Expired share cleanup
 - `src/services/logger.js` — logActivity() and logSystem() with enable/disable check from settings
 - `src/routes/auth.js` — Google OAuth2 flow + callback, auto-shares folder, assigns card colors
 - `src/routes/files.js` — File CRUD with per-action permission checks, trash/restore, thumbnail proxy, video range requests, transfer ownership, download tokens
@@ -43,7 +42,6 @@ Production: access via `localhost:3000`.
 - `src/routes/users.js` — Users: setup, login/logout, `/me`, `GET /` (subpohon), `POST /` (hanya Tier 1; akun baru = Master Tier 2 di bawahnya), `DELETE /:id` (Tier 1 & induk berisi anak/drive ditolak), ganti sandi, ganti username (`PATCH /:id/username`), disable/enable (`PATCH /:id/status` — disable cabut sesi; login user disabled ditolak 403; tidak boleh disable diri sendiri/Tier 1), fitur per akun Tier 2 (`PUT /:id/features`)
 - `src/routes/activity.js` — Activity log listing with filters
 - `src/routes/logs.js` — System log listing with filters
-- `src/routes/share.js` — Public file share routes and admin share management
 - `src/routes/api-keys.js` — API key management (CRUD, settings)
 - `src/routes/api-v1.js` — Public API endpoints (auth via API key, rate limited)
 - `src/routes/storage.js` — Statistik My Drive: `GET /api/storage/stats` (total kuota/pemakaian/file dari DB + rincian per akun, disaring `scoped(user)`) dan `GET /api/storage/extensions` + `POST /api/storage/extensions/scan` (pindai pohon folder bersama, hitung 10 ekstensi terbanyak; hasil di-cache 10 menit per pemilik). Izin `storage:view`
@@ -51,7 +49,7 @@ Production: access via `localhost:3000`.
 
 **Frontend** (`client/`): Vanilla JS SPA built with Vite + TailwindCSS v4.
 
-- Hash-based routing (`#/`, `#/accounts`, `#/settings`, `#/trash`, `#/storage`, `#/users`, `#/activity`, `#/logs`, `#/transfer`, `#/api-access`, `#/api-docs`, `#/file-share`, `#/login`, `#/share`)
+- Hash-based routing (`#/`, `#/accounts`, `#/settings`, `#/trash`, `#/storage`, `#/users`, `#/activity`, `#/logs`, `#/transfer`, `#/api-access`, `#/api-docs`, `#/login`, `/link/<token>` (publik))
 - `client/main.js` — Auth flow (check setup → login → init app), route guards using hasPageAccess()
 - `client/auth-state.js` — Shared auth state: currentUser, hasPermission, hasPageAccess, PERMISSION_GROUPS
 - `client/time-utils.js` — Shared time formatting (timezone + 12/24h from settings)
@@ -66,8 +64,7 @@ Production: access via `localhost:3000`.
 - `client/pages/transfer.js` — Transfer page: full list of uploads/downloads/transfers with controls
 - `client/pages/api-access.js` — API key management: keys tab + settings tab
 - `client/pages/api-docs.js` — API documentation page
-- `client/pages/file-share.js` — Share admin page
-- `client/pages/share-public.js` — Public share page
+- `client/pages/share-public.js` — Halaman publik `/link/<token>` (share link per file)
 - `client/pages/login.js` — Login form
 - `client/pages/setup.js` — First-run wizard
 - `client/components/sidebar.js` — Nav filtered by hasPageAccess, storage bar/donut, transfer summary, collapsed mode
@@ -79,13 +76,13 @@ Production: access via `localhost:3000`.
 
 **Key design decisions:**
 - Docker/native Bun is the only supported runtime.
+- Fitur File Share (unggah/halaman publik + admin + cleanup) sudah dihapus; yang tersisa hanya Share Link per file di My Drive (`/link/<token>`).
 - DB abstraction: `src/db/local.js` wraps bun:sqlite with an async API so route code can consistently use `prepare().bind().first/all/run()`.
-- All routes use `c.get('db')` for database and `c.env` for Google/Turnstile credentials.
+- All routes use `c.get('db')` for database and `c.env` for Google credentials.
 - `createApp(db, envVars)` wires the DB instance and env into request context.
 - Google Drive API uses direct REST fetch, not googleapis.
-- Cloudflare Turnstile is optional bot protection for sharing, not a deployment target.
 - TailwindCSS v4 dark mode: `@custom-variant dark (&:where(.dark, .dark *))` for class-based toggle.
-- Vite proxy uses trailing slash (`/api/`, `/auth/`, `/dlink/`, `/share/`) to avoid matching files like `api.js`.
+- Vite proxy uses trailing slash (`/api/`, `/auth/`, `/dlink/`, `/link/`) to avoid matching files like `api.js`.
 - Upload akun: My Drive memilih akun otomatis dengan sisa ruang live dari Drive, mengecualikan akun primary dan pemilik Shared Folder (keduanya hanya untuk membuat folder). Root Drive (`?accountId=`) tetap memakai akun yang dipilih.
 - Transfer panel is global (persists across page navigation).
 - Multi-select: Ctrl+Click (toggle), Shift+Click (range), long-press (mobile).
@@ -107,7 +104,6 @@ SQLite at `data/udrive.db` (native, gitignored) or `/app/data/udrive.db` in Dock
 - `system_log` — System event tracking
 - `api_keys` — API key management (name, hash, prefix, permissions, rate_limit, expires_at)
 - `api_rate_limits` — Rate limit tracking per key per minute window
-- `shared_files` — Public share metadata
 
 Existing databases may contain old tables/permissions from prior builds. Avoid destructive migrations unless explicitly requested.
 
@@ -122,7 +118,6 @@ storage: storage:view
 accounts: accounts:view, accounts:view_email, accounts:add, accounts:remove, accounts:set_primary, accounts:refresh, accounts:import_export, accounts:color, accounts:clean_all
 settings: settings:view, settings:edit, settings:keepalive, settings:database
 admin: admin:view_users, admin:manage_users, admin:edit_permissions, admin:view_activity, admin:view_logs, admin:manage_api, admin:view_api_docs
-share: share:view, share:manage, share:settings
 ```
 
 Semua user adalah master → secara efektif selalu punya semua izin; sisa `user_permissions` hanya data lama. Old permission format (page:*, action:*) is auto-migrated on startup.
@@ -134,14 +129,14 @@ Satu deploy bisa menampung banyak "instance" UDrive: tiap master punya database 
 - Hanya dua tipe: **Master Tier 1** (`parent_id` NULL) dan **Master Tier 2** (`parent_id` = Tier 1). Tipe Slave sudah dihapus — login hanya untuk `role = 'master'` (`src/middleware/auth.js`), dan migrasi mengubah user Slave lama (`parent_id` terisi) menjadi Master Tier 2 tanpa menyentuh datanya.
 - Tier 1: root — melihat semua database drive dan satu-satunya yang bisa membuat akun (`POST /api/users`, `requireMaster`). Akun baru selalu Master Tier 2 di bawah pembuatnya.
 - Tier 2: master dengan `parent_id` = Tier 1. Database drive sendiri (`accounts.owner_id` = id-nya). **Izin sama dengan Tier 1** (semua permission); pemisahan hanya di level data. Tidak bisa membuat/menghapus user.
-- Fitur Tier 2: Tier 1 bisa mematikan fitur non-wajib (`api-access`, `api-docs`, `file-share`) PER AKUN lewat `PUT /api/users/:id/features` (kunci settings `tier2_disabled_features:<id>`, default semua aktif; kunci global lama tanpa `:id` tetap jadi fallback baca supaya pembatasan lama tak mendadak terbuka); fitur wajib (My Drive, Transfers, Progress, Trash, Accounts, Settings, Users, Activity, Logs) tak bisa dimatikan (ditolak 400). UI: kartu settings global dihapus — tombol `Fitur` di kartu Tier 2 membuka modal per akun; baris `GET /api/users` membawa `disabled_features`. Enforcement: `tier2DisabledFeatures()` di `src/middleware/auth.js` → middleware admin `api-keys`/`share`/`share-links`, sakelar `apiEnabledFor`, dan client `canUseFeature()` (sidebar + guard rute + `restricted_features` di `/me`). Karena semua user master ber-izin penuh, `user_permissions` hanya tersisa untuk data lama (endpoint izin per user sudah dibuang).
+- Fitur Tier 2: Tier 1 bisa mematikan fitur non-wajib (`api-access`, `api-docs`) PER AKUN lewat `PUT /api/users/:id/features` (kunci settings `tier2_disabled_features:<id>`, default semua aktif; kunci global lama tanpa `:id` tetap jadi fallback baca supaya pembatasan lama tak mendadak terbuka); fitur wajib (My Drive, Transfers, Progress, Trash, Accounts, Settings, Users, Activity, Logs) tak bisa dimatikan (ditolak 400). UI: kartu settings global dihapus — tombol `Fitur` di kartu Tier 2 membuka modal per akun; baris `GET /api/users` membawa `disabled_features`. Enforcement: `tier2DisabledFeatures()` di `src/middleware/auth.js` → middleware admin `api-keys`, sakelar `apiEnabledFor`, dan client `canUseFeature()` (sidebar + guard rute + `restricted_features` di `/me`). Karena semua user master ber-izin penuh, `user_permissions` hanya tersisa untuk data lama (endpoint izin per user sudah dibuang).
 - Penyaringan query lewat `scoped(user, sql)`, `scopePredicate(user)` dan `createdFilter(user)` di `src/middleware/auth.js`. Background job membawa `ctx.user` dari pembuat job.
 - Folder bersama per pemilik: kunci settings `shared_folder_id:<owner_id>` (`src/services/shared-folder.js`); kunci legacy = Tier 1, tidak boleh terbaca Tier 2.
 - API key terikat pembuatnya (`api_keys.user_id`); API v1 menyaring folder/akun sesuai pemilik key. Key Tier 1/legacy = global.
 - Activity log difilter subpohon untuk Tier 2; system log terbuka untuk semua master.
 - Export/import Database terbuka untuk semua master dan selalu terbatas irisan pemiliknya: akun `owner_id`-nya (root ikut `owner_id IS NULL` legacy), user anaknya (root ikut `parent_id IS NULL`), settings miliknya (lihat poin isolasi di atas), `file_owners` akunnya. Import = upsert tanpa DELETE; baris milik master lain, kunci settings di luar irisan, dan baris `role = master` dilewati (`src/routes/settings.js`).
 - `requireMaster` (Tier 1 saja) hanya untuk: pembuatan Master Tier 2. `requireAnyMaster` = master mana pun (manajemen user dalam subpohonnya sendiri, export/import database).
-- Isolasi data antar master: activity log difilter subpohon; system log (`system_log.user_id`) dan jobs/Transfer juga difilter subpohon — Tier 2 hanya melihat miliknya, hapus log/jobs pun hanya irisannya. Settings per master: Tier 2 baca/tulis hanya kunci `<key>:<id>` (kosong = default, tidak mewarisi setting Tier 1); root memakai kunci global. Kecuali: flag/toggle yang dikonsumsi background scheduler atau infra (keep-alive, share toggle, download speed, api_enabled, OAuth/Turnstile) tetap global — edit Tier 2 tersimpan tapi tidak menggerakkan scheduler.
+- Isolasi data antar master: activity log difilter subpohon; system log (`system_log.user_id`) dan jobs/Transfer juga difilter subpohon — Tier 2 hanya melihat miliknya, hapus log/jobs pun hanya irisannya. Settings per master: Tier 2 baca/tulis hanya kunci `<key>:<id>` (kosong = default, tidak mewarisi setting Tier 1); root memakai kunci global. Kecuali: flag/toggle yang dikonsumsi background scheduler atau infra (keep-alive, download speed, api_enabled, OAuth) tetap global — edit Tier 2 tersimpan tapi tidak menggerakkan scheduler.
 - Export/import settings mengikuti aturan yang sama: root = semua kunci global + `shared_folder_id:<id>-nya`; Tier 2 = semua kunci miliknya (`:<id>`).
 - Tes: `bun test tests/tier-scope.test.js` dan `tests/tier-client.test.js`.
 

@@ -14,7 +14,6 @@ import jobsRoutes from './routes/jobs.js';
 import storageRoutes from './routes/storage.js';
 import aiRoutes from './routes/ai.js';
 import webdavRoutes from './routes/webdav.js';
-import { sharePublic, shareAdmin } from './routes/share.js';
 import { shareLinkPublic, shareLinkAdmin } from './routes/share-links.js';
 
 export function createApp(db, envVars = null) {
@@ -26,7 +25,7 @@ export function createApp(db, envVars = null) {
       c.env = { ...c.env, ...envVars };
     }
     c.set('db', db);
-    // Settings-table config (google oauth, turnstile) overrides env vars so
+    // Settings-table config (google oauth) overrides env vars so
     // values edited from the Settings page apply without a restart
     c.env = { ...c.env, ...(await getAppConfig(db)) };
     await next();
@@ -48,10 +47,8 @@ export function createApp(db, envVars = null) {
   });
 
   // Routes
-  app.route('/share', sharePublic);
   app.route('/link', shareLinkPublic);
   app.route('/auth', authRoutes);
-  app.route('/api/share', shareAdmin);
   app.route('/api/share-links', shareLinkAdmin);
   app.route('/api/users', userRoutes);
   app.route('/api/accounts', accountRoutes);

@@ -146,10 +146,6 @@ accounts.post('/clean-all', async (c) => {
     return c.json({ error: 'Shared folder ID is not set. Configure it in Settings first.' }, 400);
   }
 
-  // The File Share folder (share_folder_id) is never touched: its folder and
-  // everything inside it are excluded from deletion on every account.
-  const shareFolderRow = await db.prepare("SELECT value FROM settings WHERE key = 'share_folder_id'").first();
-  const shareFolderId = shareFolderRow?.value?.trim() || null;
 
   // Find the account that owns the shared folder; fall back to the primary
   // account when it cannot be determined so its personal files stay safe.
@@ -197,7 +193,7 @@ accounts.post('/clean-all', async (c) => {
     : accounts[0];
   if (lister) {
     try {
-      record(lister, await cleanSharedFolderContents(c.env, db, lister.id, sharedFolderId, shareFolderId));
+      record(lister, await cleanSharedFolderContents(c.env, db, lister.id, sharedFolderId));
     } catch (e) {
       recordError(lister, e.message);
     }
@@ -211,7 +207,6 @@ accounts.post('/clean-all', async (c) => {
   return c.json({
     success: true,
     sharedFolderId,
-    shareFolderId,
     ownerAccountId,
     ownerEmail: ownerAcc?.email || null,
     accountsProcessed: accounts.length,

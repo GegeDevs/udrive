@@ -1,5 +1,5 @@
 // Background storage refresh for connected accounts.
-// Mirrors the share-cleanup scheduler: chained setTimeout, OAuth credentials
+// Chained setTimeout, OAuth credentials
 // resolved fresh from the DB, and accounts skipped when they were refreshed in
 // the last 10 minutes (manual refresh counts too).
 import { getStorageQuota } from './google-drive.js';

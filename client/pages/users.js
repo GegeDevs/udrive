@@ -249,10 +249,10 @@ async function loadUsers() {
 const TIER2_LABELS = {
   'my-drive': 'My Drive', transfers: 'Transfers', progress: 'Progress', trash: 'Trash',
   accounts: 'Accounts', settings: 'Settings', users: 'Users', activity: 'Activity', logs: 'Logs',
-  'api-access': 'API Access', 'api-docs': 'API Docs', 'file-share': 'File Share'
+  'api-access': 'API Access', 'api-docs': 'API Docs'
 };
 const TIER2_MANDATORY = ['my-drive', 'transfers', 'progress', 'trash', 'accounts', 'settings', 'users', 'activity', 'logs'];
-const TIER2_OPTIONAL = ['api-access', 'api-docs', 'file-share'];
+const TIER2_OPTIONAL = ['api-access', 'api-docs'];
 let featuresTargetId = null;
 
 // Modal fitur per akun Tier 2 — dibuka dari kartunya

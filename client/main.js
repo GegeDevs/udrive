@@ -19,7 +19,6 @@ import { renderStoragePage } from './pages/storage.js';
 import { renderApiAccessPage } from './pages/api-access.js';
 import { renderApiDocsPage } from './pages/api-docs.js';
 import { renderSharePublicPage } from './pages/share-public.js';
-import { renderFileSharePage, destroyFileSharePage } from './pages/file-share.js';
 import { showLogoutModal } from './components/logout-modal.js';
 import { mountAiChat } from './components/ai-chat.js';
 import { api } from './api.js';
@@ -32,7 +31,7 @@ updateLastDeployTime();
 async function initApp() {
   // Public share routes bypass auth
   const hash = window.location.hash.slice(1) || '/';
-  const isPublicShare = (h) => h === '/share' || h.startsWith('/share/') || h.startsWith('/link/');
+  const isPublicShare = (h) => h.startsWith('/link/');
   if (isPublicShare(hash)) {
     renderSharePublicPage();
     window.addEventListener('hashchange', () => {
@@ -137,11 +136,6 @@ async function initApp() {
       if (!hasPermission('admin:view_api_docs') || !canUseFeature('api-docs')) { navigate('/'); return; }
       renderApiDocsPage();
     });
-    registerRoute('/file-share', () => {
-      if (!hasPageAccess('share') || !canUseFeature('file-share')) { navigate('/'); return; }
-      renderFileSharePage();
-      return destroyFileSharePage;
-    });
     registerRoute('/login', renderLoginPage);
 
     initRouter();
@@ -168,7 +162,6 @@ function initMobileNav() {
     if (path === '/logs' && !hasPermission('admin:view_logs')) visible = false;
     if (path === '/api-access' && (!hasPermission('admin:manage_api') || !canUseFeature('api-access'))) visible = false;
     if (path === '/api-docs' && (!hasPermission('admin:view_api_docs') || !canUseFeature('api-docs'))) visible = false;
-    if (path === '/file-share' && (!hasPageAccess('share') || !canUseFeature('file-share'))) visible = false;
     link.classList.toggle('hidden', !visible);
   });
 

@@ -421,15 +421,11 @@ files.get('/', async (c) => {
 
   let result = await drive.listFiles(c.env, db, accountId, folderId);
 
-  // Folder File Share (share_folder_id) tak ikut tampil di daftar mana pun;
   // Shared Folder hanya disembunyikan di akar Root Drive.
-  const shareFolderRow = await db.prepare("SELECT value FROM settings WHERE key = 'share_folder_id'").first();
-  const hidden = new Set([shareFolderRow?.value].filter(Boolean));
   if (rootMode && folderId === 'root') {
     const shared = await sharedFolderId(db, user);
-    if (shared) hidden.add(shared);
+    if (shared) result = result.filter(f => f.id !== shared);
   }
-  if (hidden.size) result = result.filter(f => !hidden.has(f.id));
 
   return c.json(result);
 });
