@@ -6,6 +6,7 @@ let transferQueue = [];
 let panelEl = null;
 let floatingBtn = null;
 let isMinimized = false;
+let lastProgressNotify = 0;
 let panelVisible = true;
 let panelRendered = false;
 let activeUploads = 0;
@@ -193,6 +194,43 @@ async function startUpload(item, signal) {
   return res.json();
 }
 
+// fetch tak memberi progres unggah, jadi potongan dikirim lewat XHR supaya garis
+// progres bergerak di dalam potongan, bukan melompat tiap 8 MB.
+function putChunk(item, signal, uploadId, offset, end) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => xhr.abort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    const done = () => signal.removeEventListener('abort', onAbort);
+
+    let lastTime = Date.now();
+    let lastLoaded = 0;
+    xhr.upload.addEventListener('progress', (e) => {
+      item.progress = Math.round(((offset + e.loaded) / item.file.size) * 100);
+      const elapsed = (Date.now() - lastTime) / 1000;
+      if (elapsed > 0.5) {
+        item.speed = (e.loaded - lastLoaded) / elapsed;
+        lastTime = Date.now();
+        lastLoaded = e.loaded;
+      }
+      updateItemProgress(item);
+    });
+
+    xhr.addEventListener('load', () => {
+      done();
+      let body = {};
+      try { body = JSON.parse(xhr.responseText); } catch { /* respons bukan JSON */ }
+      resolve({ status: xhr.status, body });
+    });
+    xhr.addEventListener('error', () => { done(); reject(new Error('Network error')); });
+    xhr.addEventListener('abort', () => { done(); reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' })); });
+
+    xhr.open('PUT', withScope(`/api/files/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${offset}`));
+    xhr.setRequestHeader('Content-Type', item.file.type || 'application/octet-stream');
+    xhr.send(item.file.slice(offset, end));
+  });
+}
+
 async function uploadChunked(item) {
   item.clientKey = item.clientKey || crypto.randomUUID();
   const ac = new AbortController();
@@ -219,18 +257,12 @@ async function uploadChunked(item) {
     while (offset < item.file.size) {
       if (item.status === 'cancelled') throw new Error('Cancelled');
       const end = Math.min(offset + chunkSize, item.file.size);
-      const res = await fetch(withScope(`/api/files/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${offset}`), {
-        method: 'PUT',
-        headers: { 'Content-Type': item.file.type || 'application/octet-stream' },
-        body: item.file.slice(offset, end),
-        signal
-      });
-      const body = await res.json().catch(() => ({}));
-      if (res.status === 410) {
+      const { status: chunkStatus, body } = await putChunk(item, signal, uploadId, offset, end);
+      if (chunkStatus === 410) {
         expired = true;
         break;
       }
-      if (!res.ok) throw new Error(body.error || `Upload failed: ${res.status}`);
+      if (chunkStatus < 200 || chunkStatus >= 300) throw new Error(body.error || `Upload failed: ${chunkStatus}`);
       if (body.id) {
         item.progress = 100;
         updateItemProgress(item);
@@ -543,9 +575,18 @@ function updateItemProgress(item) {
   const speedEl = panelEl.querySelector(`[data-speed-id="${item.id}"]`);
   if (progressBar) progressBar.style.width = `${item.progress}%`;
   if (speedEl) speedEl.textContent = formatSpeed(item.speed);
+  const percentEl = panelEl.querySelector(`[data-percent-id="${item.id}"]`);
+  if (percentEl) percentEl.textContent = `${item.progress}%`;
 
   const headerEl = panelEl.querySelector('#transfer-header-text');
   if (headerEl) headerEl.textContent = getHeaderText();
+
+  // Sidebar dan halaman Transfers ikut bergerak, tapi jangan tiap frame.
+  const now = Date.now();
+  if (now - lastProgressNotify > 1000) {
+    lastProgressNotify = now;
+    notifyChange();
+  }
 }
 
 function getHeaderText() {
@@ -707,7 +748,7 @@ function renderItem(item) {
             <div data-progress-id="${item.id}" class="h-full rounded-full ${item.type === 'upload' ? 'bg-blue-500' : 'bg-green-500'} ${isPaused ? 'opacity-50' : ''} transition-all duration-300" style="width: ${item.progress}%"></div>
           </div>
           <div class="flex items-center justify-between mt-0.5">
-            <span class="text-[10px] text-gray-400">${item.progress}%</span>
+            <span data-percent-id="${item.id}" class="text-[10px] text-gray-400">${item.progress}%</span>
             <span class="text-[10px] text-gray-400">${formatSize(item.size || item.totalSize || 0)}</span>
           </div>
         ` : ''}
