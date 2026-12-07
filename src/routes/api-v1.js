@@ -282,7 +282,8 @@ apiv1.get('/accounts', async (c) => {
   const db = c.get('db');
   const u = c.get('scopeUser');
   const { results } = await db.prepare(scoped(u, 'SELECT id, email, display_name, is_primary, storage_limit, storage_used, file_count FROM accounts ORDER BY is_primary DESC, created_at ASC')).all();
-  return c.json({ accounts: results });
+  // id sebagai string: klien Go (rclone dkk) menuntut string, bukan number
+  return c.json({ accounts: results.map(a => ({ ...a, id: String(a.id) })) });
 });
 
 export default apiv1;

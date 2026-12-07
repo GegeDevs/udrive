@@ -222,6 +222,9 @@ test('hierarki master: tiap master punya database drive sendiri', async () => {
   };
   expect(await v1Accounts(raw1)).toEqual(['owner1@drive.test', 'owner2@drive.test']);
   expect(await v1Accounts(raw2)).toEqual(['owner2@drive.test']);
+  // id akun harus string (klien Go menolak number)
+  const v1Raw = await app.request('/api/v1/accounts', { headers: { Authorization: `Bearer ${raw1}` } });
+  expect((await v1Raw.json()).accounts.every(a => typeof a.id === 'string')).toBe(true);
 
   // 14. Export/import Database: Tier 2 boleh, tapi hanya irisan miliknya
   const accIdOf = async (email) => (await db.prepare('SELECT id FROM accounts WHERE email = ?').bind(email).first()).id;
