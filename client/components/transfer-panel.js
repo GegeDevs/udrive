@@ -42,7 +42,7 @@ export function onUploadComplete(callback) {
 
 export function getAllTransfers() {
   return [
-    ...uploadQueue.map(i => ({ ...i, name: i.file?.name, size: i.file?.size || 0 })),
+    ...uploadQueue.map(i => ({ ...i, name: i.file?.name || i.name, size: i.file?.size || i.size || 0 })),
     ...downloadQueue.map(i => ({ ...i, name: i.fileName, size: i.totalSize || 0 })),
     ...transferQueue.map(i => ({ ...i, name: i.fileName, size: 0 }))
   ];
@@ -189,6 +189,8 @@ async function uploadChunked(item) {
   // sekali percobaan ulang membuat sesi baru.
   for (let attempt = 0; attempt < 2; attempt++) {
     const { uploadId, chunkSize } = await startUpload(item, signal);
+    item.uploadId = uploadId;
+    saveState();
 
     const st = await fetch(withScope(`/api/files/upload/status?uploadId=${encodeURIComponent(uploadId)}`), { signal });
     if (!st.ok) {
@@ -370,7 +372,9 @@ export function cancelTransfer(itemId) {
   const uploadItem = uploadQueue.find(i => i.id === itemId);
   if (uploadItem) {
     if (uploadItem._xhr) uploadItem._xhr.abort();
+    if (uploadItem._ac) uploadItem._ac.abort();
     uploadItem.status = 'cancelled';
+    saveState();
     renderPanel(true);
     notifyChange();
   }
@@ -394,6 +398,7 @@ export function pauseTransfer(itemId) {
     upItem.status = 'paused';
     upItem.speed = 0;
     upItem._ac?.abort();
+    saveState();
     renderPanel(true);
     notifyChange();
   }
@@ -411,6 +416,7 @@ export function resumeTransfer(itemId) {
   // Kembali ke antrean; uploadChunked mencari sesi Drive hidup lewat clientKey.
   const upItem = uploadQueue.find(i => i.id === itemId && i.status === 'paused');
   if (upItem) {
+    if (!upItem.file) { pickResumeFile(upItem); return; }
     upItem.status = 'waiting';
     processUploadQueue();
     renderPanel(true);
@@ -420,12 +426,94 @@ export function resumeTransfer(itemId) {
 
 // === State Persistence ===
 
+const PENDING_UPLOADS_KEY = 'udrive-pending-uploads';
+
+// Hanya unggahan bertahap yang bisa dilanjutkan setelah browser ditutup: isi file
+// sudah ada di sesi Drive, jadi yang perlu disimpan cuma kunci sesinya (browser
+// tak boleh menyimpan byte file). Selesai/batal = entri hilang dari daftar ini.
 function saveState() {
-  const state = {
-    uploads: uploadQueue.filter(i => i.status === 'waiting').map(i => ({ name: i.file?.name, folderId: i.folderId, size: i.file?.size })),
-    downloads: downloadQueue.filter(i => i.status === 'downloading' || i.status === 'paused').map(i => ({ fileId: i.fileId, fileName: i.fileName }))
-  };
-  try { sessionStorage.setItem('udrive-transfers', JSON.stringify(state)); } catch {}
+  const pending = uploadQueue
+    .filter(i => i.clientKey && i.uploadId && ['waiting', 'uploading', 'paused'].includes(i.status))
+    .map(i => ({
+      clientKey: i.clientKey,
+      uploadId: i.uploadId,
+      name: i.file?.name || i.name,
+      size: i.file?.size || i.size,
+      folderId: i.folderId,
+      progress: i.progress
+    }));
+  try { localStorage.setItem(PENDING_UPLOADS_KEY, JSON.stringify(pending)); } catch {}
+}
+
+export async function restorePendingUploads() {
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem(PENDING_UPLOADS_KEY) || '[]'); } catch { return; }
+  if (!Array.isArray(saved) || !saved.length) return;
+
+  for (const p of saved) {
+    if (!p?.clientKey || uploadQueue.some(i => i.clientKey === p.clientKey)) continue;
+    let alive = false;
+    let progress = 0;
+    try {
+      const res = await fetch(withScope(`/api/files/upload/status?uploadId=${encodeURIComponent(p.uploadId)}`));
+      if (res.ok) {
+        const st = await res.json();
+        progress = p.size ? Math.round(((st.received || 0) / p.size) * 100) : 0;
+        alive = true;
+      }
+    } catch {
+      alive = true; // offline: biarkan, resume akan memakai sesi lama atau membuat baru
+    }
+    // Sesi sudah dibuang server (restart atau kedaluwarsa) → tak ada yang bisa dilanjutkan.
+    if (!alive) continue;
+    uploadQueue.push({
+      id: Date.now() + Math.random(),
+      file: null,
+      name: p.name,
+      size: p.size,
+      folderId: p.folderId,
+      clientKey: p.clientKey,
+      uploadId: p.uploadId,
+      type: 'upload',
+      status: 'paused',
+      progress,
+      speed: 0,
+      error: null
+    });
+  }
+
+  saveState();
+  renderPanel(true);
+  notifyChange();
+}
+
+// Byte yang kurang diambil dari file yang dipilih ulang; nama + ukuran harus sama
+// supaya potongan lama tidak tercampur isi file yang berbeda.
+function pickResumeFile(item) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.id = 'resume-file-input';
+  input.style.display = 'none';
+  document.body.appendChild(input);
+  input.addEventListener('change', () => {
+    const file = input.files?.[0];
+    input.remove();
+    if (!file) return;
+    if (file.name !== item.name || file.size !== item.size) {
+      item.status = 'failed';
+      item.error = `Pilih file yang sama: ${item.name} (${formatSize(item.size)})`;
+      saveState();
+      renderPanel(true);
+      notifyChange();
+      return;
+    }
+    item.file = file;
+    item.status = 'waiting';
+    processUploadQueue();
+    renderPanel(true);
+    notifyChange();
+  });
+  input.click();
 }
 
 // === Shared ===
@@ -609,6 +697,7 @@ function renderItem(item) {
             <span class="text-[10px] text-gray-400">${formatSize(item.size || item.totalSize || 0)}</span>
           </div>
         ` : ''}
+        ${item.status === 'paused' && !item.file ? `<p class="text-[10px] text-amber-500 mt-0.5">Pilih file yang sama untuk melanjutkan</p>` : ''}
         ${item.status === 'failed' ? `<p class="text-[10px] text-red-500 mt-0.5">${escapeHtml(item.error)}</p>` : ''}
         ${item.status === 'cancelled' ? `<p class="text-[10px] text-gray-400 mt-0.5">Cancelled</p>` : ''}
       </div>

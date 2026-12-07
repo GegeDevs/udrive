@@ -3,6 +3,7 @@ import { initTheme } from './theme.js';
 import { updateLastDeployTime } from './update-timestamp.js';
 import { registerRoute, initRouter, navigate } from './router.js';
 import { renderSidebar } from './components/sidebar.js';
+import { restorePendingUploads } from './components/transfer-panel.js';
 import { initSidebarToggle } from './components/sidebar-toggle.js';
 import { renderFilesPage } from './pages/files.js';
 import { renderAccountsPage } from './pages/accounts.js';
@@ -66,6 +67,8 @@ async function initApp() {
     updateLastDeployTime();
 
     renderSidebar();
+    // Unggahan bertahap yang dijeda/terputus saat tab terakhir ditutup.
+    restorePendingUploads();
     initSidebarToggle();
     initMobileNav();
     if (hasPermission('drive:view')) mountAiChat();
