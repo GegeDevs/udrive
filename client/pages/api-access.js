@@ -507,6 +507,8 @@ aws --endpoint-url ${base} s3 cp file.zip s3://udrive/</pre>
       <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
         <h3 class="text-sm font-semibold mb-2">Catatan</h3>
         <ul class="text-xs text-gray-600 dark:text-gray-400 space-y-1 list-disc pl-4">
+          <li><strong>Batas Cloudflare: 100 MB per request</strong> (Free/Pro/Business; Enterprise bisa 500 MB) dan origin timeout ~100 detik (Error 524). Karena itu file di atas ~90 MB wajib lewat multipart, dan tiap bagian harus di bawah batas itu.</li>
+          <li>Setelan rclone yang aman di balik Cloudflare: <code>--s3-upload-cutoff 50M --s3-chunk-size 25M --transfers 1</code>. Bagian lebih kecil = tiap request selesai jauh di bawah 100 detik.</li>
           <li>File besar diunggah sebagai multipart (bagian ditampung di server lalu disatukan saat Complete); ini yang melewati batas body Cloudflare.</li>
           <li>Hapus objek memindahkannya ke Trash, bukan hapus permanen — sama seperti file lain di UDrive.</li>
           <li>Upload disebar ke akun yang punya sisa ruang; bucket hanya ada satu dan CreateBucket tidak membuat apa pun.</li>
