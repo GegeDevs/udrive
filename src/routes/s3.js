@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { authenticateApiKey, checkRateLimit, requireApiPermission } from '../middleware/api-auth.js';
@@ -152,7 +152,9 @@ function storeQuota(db, accountId, bytes) {
     .bind(bytes, accountId).run();
 }
 
-async function storeObject(c, key, buffer, contentType) {
+// Siapkan tujuan unggah: folder induk dibuat, objek lama dibuang, akun beruang
+// lega dipilih. Dipakai jalur PUT tunggal maupun Complete multipart.
+async function prepareObject(c, key, size) {
   const ctx = await rootCtx(c);
   if (!ctx) return { error: s3Error(c, 500, 'InternalError', 'Shared folder not configured') };
   const { env, db, user, rootId, accountId } = ctx;
@@ -162,19 +164,30 @@ async function storeObject(c, key, buffer, contentType) {
 
   const parent = await ensureFolder(env, db, accountId, rootId, segments);
   const existing = await resolveKey(env, db, accountId, rootId, key);
-  const account = await pickUploadAccount(env, db, user, rootId, buffer.byteLength);
+  const account = await pickUploadAccount(env, db, user, rootId, size);
   if (!account) return { error: s3Error(c, 507, 'InsufficientStorage', 'No account with free space') };
 
   // Drive tidak punya overwrite in-place di helper ini: buang dulu lalu unggah.
   if (existing && !isFolder(existing)) await drive.deleteFile(env, db, accountId, existing.id);
+  return { env, db, name, parent, account };
+}
+
+async function recordObject(db, accountId, id, size) {
+  await storeQuota(db, accountId, size);
+  await db.prepare('INSERT OR REPLACE INTO file_owners (file_id, account_id) VALUES (?, ?)')
+    .bind(id, accountId).run();
+}
+
+async function storeObject(c, key, buffer, contentType) {
+  const target = await prepareObject(c, key, buffer.byteLength);
+  if (target.error) return target;
+  const { env, db, name, parent, account } = target;
 
   const result = await drive.uploadFile(env, db, account.id, parent.id, buffer, {
     name,
     type: contentType || 'application/octet-stream',
   });
-  await storeQuota(db, account.id, buffer.byteLength);
-  await db.prepare('INSERT OR REPLACE INTO file_owners (file_id, account_id) VALUES (?, ?)')
-    .bind(result.id, account.id).run();
+  await recordObject(db, account.id, result.id, buffer.byteLength);
 
   return { id: result.id, etag: etagOf(createHash('md5').update(buffer).digest('hex')) };
 }
@@ -425,16 +438,52 @@ async function completeMultipart(c, key) {
     .sort((a, b) => a - b);
   if (!numbers.length) return s3Error(c, 400, 'InvalidRequest', 'No parts uploaded');
 
-  const buffers = [];
-  for (const n of numbers) buffers.push(await readFile(partPath(uploadId, n)));
-  const whole = Buffer.concat(buffers);
+  const parts = [];
+  let total = 0;
+  for (const n of numbers) {
+    const info = await stat(partPath(uploadId, n));
+    parts.push({ n, size: info.size });
+    total += info.size;
+  }
 
-  const stored = await storeObject(c, key, whole, c.req.header('content-type'));
+  const target = await prepareObject(c, key, total);
+  if (target.error) return target.error;
+  const { env, db, name, parent, account } = target;
+  const contentType = c.req.header('content-type') || 'application/octet-stream';
+
+  // Bagian di-append langsung ke Drive lewat satu sesi resumable: file multi-GB
+  // tidak lagi disatukan di memori (dulu butuh RAM sebesar file), dan tiap
+  // bagian dibuang dari staging begitu terkirim.
+  const session = await drive.startResumableUpload(env, db, account.id, parent.id, { name, type: contentType }, total);
+  const hash = createHash('md5');
+  let offset = 0;
+  let file = null;
+  for (const part of parts) {
+    const buf = await readFile(partPath(uploadId, part.n));
+    hash.update(buf);
+    let sent = 0;
+    while (sent < buf.byteLength) {
+      const res = await drive.uploadResumableChunk(session, buf.subarray(sent), offset + sent, total, contentType);
+      if (res.done) { file = res.file; sent = buf.byteLength; break; }
+      const advanced = res.received - (offset + sent);
+      if (advanced <= 0) {
+        await rm(join(MPU_DIR, uploadId), { recursive: true, force: true });
+        await rm(metaPath(uploadId), { force: true });
+        return s3Error(c, 500, 'InternalError', 'Upload interrupted');
+      }
+      sent = advanced;
+    }
+    offset += buf.byteLength;
+    await rm(partPath(uploadId, part.n), { force: true });
+  }
+
   await rm(join(MPU_DIR, uploadId), { recursive: true, force: true });
   await rm(metaPath(uploadId), { force: true });
-  if (stored.error) return stored.error;
+  if (!file) return s3Error(c, 500, 'InternalError', 'Upload incomplete');
 
-  return xml(c, `<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUploadResult><Location>/s3/${BUCKET}/${esc(key)}</Location><Bucket>${BUCKET}</Bucket><Key>${esc(key)}</Key><ETag>${stored.etag}</ETag></CompleteMultipartUploadResult>`);
+  await recordObject(db, account.id, file.id, total);
+  const etag = etagOf(hash.digest('hex'));
+  return xml(c, `<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUploadResult><Location>/s3/${BUCKET}/${esc(key)}</Location><Bucket>${BUCKET}</Bucket><Key>${esc(key)}</Key><ETag>${etag}</ETag></CompleteMultipartUploadResult>`);
 }
 
 async function abortMultipart(c, key) {

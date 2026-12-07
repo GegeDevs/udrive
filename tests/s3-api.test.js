@@ -46,6 +46,7 @@ let cookie;
 
 const tree = { SHARED: [] };
 let seq = 0;
+const sessions = {};
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'udrive-s3-'));
@@ -99,6 +100,31 @@ beforeAll(async () => {
     }
     if (u.includes('/files/SHARED?fields=')) {
       return json({ id: 'SHARED', mimeType: FOLDER_MIME, capabilities: { canAddChildren: true }, owners: [{ emailAddress: 'o@drive.test' }] });
+    }
+    // Resumable: init mengembalikan session URI, tiap potongan di-append ke sesi.
+    if (u.includes('/upload/drive/v3/files?uploadType=resumable')) {
+      const meta = JSON.parse(opts.body);
+      const id = `UP${++seq}`;
+      sessions[id] = { name: meta.name, parent: meta.parents?.[0] || 'SHARED', size: Number(opts.headers['X-Upload-Content-Length'] || 0), buf: Buffer.alloc(0), type: opts.headers['X-Upload-Content-Type'] || 'application/octet-stream' };
+      return { ok: true, status: 200, headers: { get: () => `https://upload.test/session/${id}` }, json: async () => ({}) };
+    }
+    if (u.startsWith('https://upload.test/session/')) {
+      const sess = sessions[u.split('/').pop()];
+      const range = String(opts.headers['Content-Range'] || '');
+      const probe = range.match(/^bytes \*\/(\d+)$/);
+      const part = range.match(/^bytes (\d+)-(\d+)\/(\d+)$/);
+      if (part && opts.body?.byteLength) {
+        // Sesi menolak potongan yang tidak menyambung — sama seperti Drive.
+        if (Number(part[1]) !== sess.buf.length) return { ok: false, status: 400, headers: { get: () => null }, json: async () => ({ error: { message: 'bad offset' } }) };
+        sess.buf = Buffer.concat([sess.buf, Buffer.from(opts.body)]);
+      }
+      if (probe || sess.buf.length < sess.size) {
+        const last = sess.buf.length - 1;
+        return { ok: true, status: 308, headers: { get: (h) => (String(h).toLowerCase() === 'range' && last >= 0 ? `bytes=0-${last}` : null) }, json: async () => ({}) };
+      }
+      const id = `NEW${++seq}`;
+      (tree[sess.parent] = tree[sess.parent] || []).push({ id, name: sess.name, mimeType: sess.type, size: String(sess.buf.length), modifiedTime: new Date().toISOString() });
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ id, name: sess.name, mimeType: sess.type, size: String(sess.buf.length) }) };
     }
     if (u.includes('/upload/drive/v3/files')) {
       const text = Buffer.from(opts.body).toString('latin1');

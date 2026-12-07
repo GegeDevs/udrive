@@ -36,7 +36,7 @@ Production: access via `localhost:3000`.
 - `src/services/keep-alive.js` — Upload+delete temp file per account to maintain activity
 - `src/services/logger.js` — logActivity() and logSystem() with enable/disable check from settings
 - `src/routes/auth.js` — Google OAuth2 flow + callback, auto-shares folder, assigns card colors
-- `src/routes/files.js` — File CRUD with per-action permission checks, trash/restore, thumbnail proxy, video range requests, transfer ownership, download tokens
+- `src/routes/files.js` — File CRUD with per-action permission checks, trash/restore, thumbnail proxy, video range requests, transfer ownership, download tokens. Unggahan bertahap (resumable): `POST /api/files/upload/init` + `PUT /api/files/upload/chunk?uploadId=&offset=` + `GET /api/files/upload/status?uploadId=` — potongan di-append ke satu sesi Drive resumable, jadi batas body Cloudflare 100 MB tidak berlaku di jalur ini (sesi disimpan di memori proses, hilang saat restart)
 - `src/routes/accounts.js` — Account management, card colors, rclone import/export
 - `src/routes/settings.js` — Key-value settings, keep-alive trigger, database export/import
 - `src/routes/users.js` — Users: setup, login/logout, `/me`, `GET /` (subpohon), `POST /` (hanya Tier 1; akun baru = Master Tier 2 di bawahnya), `DELETE /:id` (Tier 1 & induk berisi anak/drive ditolak), ganti sandi, ganti username (`PATCH /:id/username`), disable/enable (`PATCH /:id/status` — disable cabut sesi; login user disabled ditolak 403; tidak boleh disable diri sendiri/Tier 1), fitur per akun Tier 2 (`PUT /:id/features`)
@@ -44,7 +44,7 @@ Production: access via `localhost:3000`.
 - `src/routes/logs.js` — System log listing with filters
 - `src/routes/api-keys.js` — API key management (CRUD, settings)
 - `src/routes/api-v1.js` — Public API endpoints (auth via API key, rate limited)
-- `src/routes/s3.js` — S3 subset path-style di `/s3` (bucket tunggal `udrive` = Shared Folder, key = path). Auth: API key dipakai sebagai `access_key_id` (SigV4 tidak diverifikasi, `secret_access_key` bebas karena server hanya simpan hash). Handles: ListBuckets/ListObjectsV2, PUT/GET(Range)/HEAD/DELETE objek, CreateBucket no-op, multipart upload (bagian staging di `data/s3mpu`, disatukan saat Complete; batas Cloudflare 100 MB/request & ~100 s berarti bagian harus <100 MB — Complete menyatukan bagian di memori, jadi file multi-GB butuh RAM sebesar filenya). Upload memakai `selectAccount` + `ensureAccountFolderAccess` seperti WebDAV
+- `src/routes/s3.js` — S3 subset path-style di `/s3` (bucket tunggal `udrive` = Shared Folder, key = path). Auth: API key dipakai sebagai `access_key_id` (SigV4 tidak diverifikasi, `secret_access_key` bebas karena server hanya simpan hash). Handles: ListBuckets/ListObjectsV2, PUT/GET(Range)/HEAD/DELETE objek, CreateBucket no-op, multipart upload (bagian staging di `data/s3mpu`, disatukan saat Complete; batas Cloudflare 100 MB/request & ~100 s berarti bagian harus <100 MB — Complete meng-append bagian ke satu sesi resumable Drive (tidak lagi menyatukan di memori; tiap bagian dibuang dari staging setelah terkirim)). Upload memakai `selectAccount` + `ensureAccountFolderAccess` seperti WebDAV
 - `src/routes/storage.js` — Statistik My Drive: `GET /api/storage/stats` (total kuota/pemakaian/file dari DB + rincian per akun, disaring `scoped(user)`) dan `GET /api/storage/extensions` + `POST /api/storage/extensions/scan` (pindai pohon folder bersama, hitung 10 ekstensi terbanyak; hasil di-cache 10 menit per pemilik). Izin `storage:view`
 - `src/routes/ai.js` — AI chat: OpenAI-compatible tool-calling loop over the Drive services (`/api/ai/chat`, `/execute`, `/config`, `/history` + `/history/sessions/:id/messages`), tools gated by the caller's drive permissions; hasil pencarian/daftar disertai link UDrive (`#/?folderId=<id>`) yang dibuka di tab sama. Riwayat = sesi append-only (`ai_chat_sessions` + `ai_messages.session_id/client_id`); percakapan dimiliki client, server hanya menyimpan salinan
 
@@ -68,7 +68,7 @@ Production: access via `localhost:3000`.
 - `client/pages/login.js` — Login form
 - `client/pages/setup.js` — First-run wizard
 - `client/components/sidebar.js` — Nav filtered by hasPageAccess, storage bar/donut, transfer summary, collapsed mode
-- `client/components/transfer-panel.js` — Unified floating panel for uploads/downloads/transfers with pause/cancel, floating button when hidden
+- `client/components/transfer-panel.js` — Unified floating panel for uploads/downloads/transfers with pause/cancel, floating button when hidden; file >= 8 MB diunggah bertahap (slice + init/chunk/status), file kecil tetap satu request
 - `client/components/logout-modal.js` — Confirmation modal
 - `client/components/ai-chat.js` — AI chat drawer kanan (bubble kanan bawah): sesi tersimpan (localStorage + sinkron server), dropdown riwayat, markdown via `client/lib/ai-markdown.js`, kartu persetujuan Batal/Setujui/Selalu izinkan (Selalu izinkan = mode Auto; chip di baris input untuk balik ke Setujui)
 - `client/components/context-menu.js` — Right-click menu with viewport boundary detection

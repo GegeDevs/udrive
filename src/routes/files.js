@@ -445,35 +445,9 @@ files.post('/upload', async (c) => {
   if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
 
   const buffer = await file.arrayBuffer();
-  // Hanya Root Drive yang memilih akun sendiri (?accountId=). Di My Drive akun
-  // ditentukan otomatis: primary dan pemilik Shared Folder tidak pernah dipakai.
-  const hintParam = c.req.query('accountId');
-  const hintAccount = hintParam
-    ? await db.prepare(scoped(user, 'SELECT id, email, storage_limit, storage_used FROM accounts WHERE id = ?')).bind(hintParam).first()
-    : null;
-  // Isi Root Drive (folderId 'root') hanya boleh masuk ke akun yang sedang
-  // dikelola — tanpa petunjuk akun yang sah, unggahan ditolak, bukan jatuh ke
-  // akun lain atau ke folder bersama.
-  if (folderId === 'root' && !hintAccount) {
-    return c.json({ error: 'Root Drive upload requires the account being managed (accountId).' }, 400);
-  }
-  const account = hintAccount || await selectAccount(c.env, db, buffer.byteLength, user);
-  if (!account) return c.json({ error: 'Insufficient storage across all accounts' }, 507);
-  // Akun pilihan pengguna (Root Drive) tetap dicek live: kuota Google bisa
-  // berubah sejak data terakhir disimpan.
-  if (hintAccount) {
-    const { limit, used } = await refreshAccountQuota(c.env, db, account);
-    if (limit - used < buffer.byteLength) {
-      return c.json({ error: `Not enough space on ${account.email}` }, 507);
-    }
-  }
-
-  // Unggahan Root Drive mendarat di drive akun itu sendiri, tak perlu share.
-  const hasAccess = folderId === 'root' ? true : await drive.ensureAccountFolderAccess(c.env, db, account.id, folderId);
-  if (!hasAccess) {
-    await logSystem(db, 'error', `Upload failed: account ${account.email} cannot access shared folder`, `file: ${file.name}, folder: ${folderId}`, user.id);
-    return c.json({ error: 'Shared folder not found or account has no write access. Check Settings > Shared Folder ID.' }, 500);
-  }
+  const target = await resolveUploadTarget(c, user, folderId, buffer.byteLength);
+  if (target.error) return c.json({ error: target.error.message }, target.error.status);
+  const { account } = target;
 
   const result = await drive.uploadFile(c.env, db, account.id, folderId, buffer, { name: file.name, type: file.type });
 
@@ -486,6 +460,137 @@ files.post('/upload', async (c) => {
 
   await logActivity(db, user.id, user.username, 'upload', `${file.name} (${account.email})`);
   return c.json(result);
+});
+
+// Hanya Root Drive yang memilih akun sendiri (?accountId=). Di My Drive akun
+// ditentukan otomatis: primary dan pemilik Shared Folder tidak pernah dipakai.
+async function resolveUploadTarget(c, user, folderId, size) {
+  const db = c.get('db');
+  const hintParam = c.req.query('accountId');
+  const hintAccount = hintParam
+    ? await db.prepare(scoped(user, 'SELECT id, email, storage_limit, storage_used FROM accounts WHERE id = ?')).bind(hintParam).first()
+    : null;
+  // Isi Root Drive (folderId 'root') hanya boleh masuk ke akun yang sedang
+  // dikelola — tanpa petunjuk akun yang sah, unggahan ditolak, bukan jatuh ke
+  // akun lain atau ke folder bersama.
+  if (folderId === 'root' && !hintAccount) {
+    return { error: { status: 400, message: 'Root Drive upload requires the account being managed (accountId).' } };
+  }
+  const account = hintAccount || await selectAccount(c.env, db, size, user);
+  if (!account) return { error: { status: 507, message: 'Insufficient storage across all accounts' } };
+  // Akun pilihan pengguna (Root Drive) tetap dicek live: kuota Google bisa
+  // berubah sejak data terakhir disimpan.
+  if (hintAccount) {
+    const { limit, used } = await refreshAccountQuota(c.env, db, account);
+    if (limit - used < size) return { error: { status: 507, message: `Not enough space on ${account.email}` } };
+  }
+  const hasAccess = folderId === 'root' ? true : await drive.ensureAccountFolderAccess(c.env, db, account.id, folderId);
+  if (!hasAccess) {
+    await logSystem(db, 'error', `Upload failed: account ${account.email} cannot access shared folder`, `folder: ${folderId}`, user.id);
+    return { error: { status: 500, message: 'Shared folder not found or account has no write access. Check Settings > Shared Folder ID.' } };
+  }
+  return { account };
+}
+
+// === Unggahan bertahap (resumable) ===
+// File besar dipecah klien jadi potongan; tiap potongan satu request, jadi batas
+// body Cloudflare (100 MB) dan timeout ~100 detik tidak lagi jadi masalah, dan
+// server tidak pernah menahan seluruh file di memori.
+const CHUNK_SIZE = 8 * 1024 * 1024; // kelipatan 256 KB yang diminta Drive
+const UPLOAD_SESSION_TTL = 6 * 60 * 60 * 1000;
+// shortcut: sesi disimpan di memori proses — hilang saat restart dan tidak
+// dibagi antar proses; klien mengulang dari awal kalau itu terjadi.
+const uploadSessions = new Map();
+
+function takeUploadSession(c, user) {
+  const session = uploadSessions.get(c.req.query('uploadId'));
+  if (!session || session.userId !== user.id) return { error: { status: 404, message: 'Upload session not found' } };
+  if (Date.now() - session.startedAt > UPLOAD_SESSION_TTL) {
+    uploadSessions.delete(c.req.query('uploadId'));
+    return { error: { status: 404, message: 'Upload session expired' } };
+  }
+  return { session };
+}
+
+files.post('/upload/init', async (c) => {
+  const user = c.get('user');
+  let err = requireAuth(c, user);
+  if (err) return err;
+  err = requirePermission(c, user, 'drive:upload');
+  if (err) return err;
+
+  const db = c.get('db');
+  const body = await c.req.json().catch(() => ({}));
+  const { name, type } = body;
+  const size = Number(body.size);
+  const folderId = body.folderId || await sharedFolderId(db, user);
+  if (!name || !Number.isFinite(size) || size <= 0) return c.json({ error: 'name and size are required' }, 400);
+  if (!folderId) return c.json({ error: 'No shared folder configured' }, 400);
+
+  const target = await resolveUploadTarget(c, user, folderId, size);
+  if (target.error) return c.json({ error: target.error.message }, target.error.status);
+
+  const sessionUri = await drive.startResumableUpload(c.env, db, target.account.id, folderId, { name, type }, size);
+  const uploadId = crypto.randomUUID();
+  uploadSessions.set(uploadId, { sessionUri, accountId: target.account.id, userId: user.id, name, type, size, folderId, startedAt: Date.now() });
+  return c.json({ uploadId, chunkSize: CHUNK_SIZE });
+});
+
+files.put('/upload/chunk', async (c) => {
+  const user = c.get('user');
+  let err = requireAuth(c, user);
+  if (err) return err;
+  err = requirePermission(c, user, 'drive:upload');
+  if (err) return err;
+
+  const found = takeUploadSession(c, user);
+  if (found.error) return c.json({ error: found.error.message }, found.error.status);
+  const { session } = found;
+
+  const start = Number(c.req.query('offset'));
+  if (!Number.isFinite(start) || start < 0) return c.json({ error: 'offset is required' }, 400);
+
+  const chunk = Buffer.from(await c.req.arrayBuffer());
+  if (!chunk.byteLength) return c.json({ error: 'Empty chunk' }, 400);
+  if (start + chunk.byteLength > session.size) return c.json({ error: 'Chunk exceeds declared size' }, 400);
+
+  const result = await drive.uploadResumableChunk(session.sessionUri, chunk, start, session.size, session.type);
+  if (result.expired) {
+    uploadSessions.delete(c.req.query('uploadId'));
+    return c.json({ error: 'Upload session expired' }, 410);
+  }
+  if (!result.done) return c.json({ received: result.received });
+
+  const db = c.get('db');
+  clearSearchCache();
+  await db.prepare("UPDATE accounts SET storage_used = storage_used + ?, updated_at = datetime('now') WHERE id = ?")
+    .bind(session.size, session.accountId).run();
+  await db.prepare('INSERT OR REPLACE INTO file_owners (file_id, account_id) VALUES (?, ?)')
+    .bind(result.file.id, session.accountId).run();
+  const account = await db.prepare('SELECT email FROM accounts WHERE id = ?').bind(session.accountId).first();
+  await logActivity(db, user.id, user.username, 'upload', `${session.name} (${account?.email || session.accountId})`);
+  uploadSessions.delete(c.req.query('uploadId'));
+  return c.json(result.file);
+});
+
+// Dipakai klien untuk melanjutkan unggahan yang putus: tanya Drive sampai offset berapa.
+files.get('/upload/status', async (c) => {
+  const user = c.get('user');
+  let err = requireAuth(c, user);
+  if (err) return err;
+  err = requirePermission(c, user, 'drive:upload');
+  if (err) return err;
+
+  const found = takeUploadSession(c, user);
+  if (found.error) return c.json({ error: found.error.message }, found.error.status);
+
+  const status = await drive.resumableUploadOffset(found.session.sessionUri, found.session.size);
+  if (status.expired) {
+    uploadSessions.delete(c.req.query('uploadId'));
+    return c.json({ error: 'Upload session expired' }, 410);
+  }
+  if (status.done) uploadSessions.delete(c.req.query('uploadId'));
+  return c.json({ received: status.received, done: status.done });
 });
 
 files.get('/:fileId/info', async (c) => {

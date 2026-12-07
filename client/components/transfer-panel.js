@@ -153,7 +153,58 @@ function processUploadQueue() {
     uploadCompleteCallback();
   }
 }
+// File besar dipecah jadi potongan supaya satu request tetap di bawah batas
+// body Cloudflare (100 MB) dan tidak kena timeout origin (~100 s).
+const CHUNK_UPLOAD_MIN = 8 * 1024 * 1024;
+
+async function uploadChunked(item) {
+  const init = await fetch(withScope('/api/files/upload/init'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: item.file.name, type: item.file.type, size: item.file.size, folderId: item.folderId || undefined })
+  });
+  if (!init.ok) throw new Error((await init.json().catch(() => ({}))).error || `Upload failed: ${init.status}`);
+  const { uploadId, chunkSize } = await init.json();
+
+  // Drive ingat offset terakhir; kalau sesi masih hidup, lanjutkan dari situ.
+  let offset = 0;
+  try {
+    const st = await fetch(withScope(`/api/files/upload/status?uploadId=${encodeURIComponent(uploadId)}`));
+    if (st.ok) offset = (await st.json()).received || 0;
+  } catch { /* sesi tak dikenal: mulai dari 0 */ }
+
+  let lastTime = Date.now();
+  let lastBytes = offset;
+  while (offset < item.file.size) {
+    if (item.status === 'cancelled') throw new Error('Cancelled');
+    const end = Math.min(offset + chunkSize, item.file.size);
+    const res = await fetch(withScope(`/api/files/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${offset}`), {
+      method: 'PUT',
+      headers: { 'Content-Type': item.file.type || 'application/octet-stream' },
+      body: item.file.slice(offset, end)
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Upload failed: ${res.status}`);
+    if (body.id) {
+      item.progress = 100;
+      updateItemProgress(item);
+      return body;
+    }
+    offset = typeof body.received === 'number' ? body.received : end;
+    item.progress = Math.round((offset / item.file.size) * 100);
+    const elapsed = (Date.now() - lastTime) / 1000;
+    if (elapsed > 0.5) {
+      item.speed = (offset - lastBytes) / elapsed;
+      lastTime = Date.now();
+      lastBytes = offset;
+    }
+    updateItemProgress(item);
+  }
+  throw new Error('Upload incomplete');
+}
+
 function uploadWithProgress(item) {
+  if (item.file.size >= CHUNK_UPLOAD_MIN) return uploadChunked(item);
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     item._xhr = xhr;

@@ -76,6 +76,72 @@ export async function uploadFile(env, db, accountId, folderId, fileBuffer, metad
   return res.json();
 }
 
+// Unggahan bertahap (resumable): satu sesi, potongan di-append ke Drive dengan
+// Content-Range. Dipakai file besar supaya (a) tiap request tetap di bawah batas
+// body Cloudflare, (b) server tidak menahan seluruh file di memori, dan (c)
+// unggahan bisa dilanjutkan kalau koneksi putus.
+export async function startResumableUpload(env, db, accountId, folderId, metadata, size) {
+  const headers = await getAuthHeaders(env, db, accountId);
+  const res = await fetch(`${UPLOAD_API}/files?uploadType=resumable&fields=id,name,mimeType,size`, {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': metadata.type || 'application/octet-stream',
+      'X-Upload-Content-Length': String(size)
+    },
+    body: JSON.stringify({ name: metadata.name, parents: folderId ? [folderId] : undefined })
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(`Resumable init failed: ${res.status} - ${errBody.error?.message || 'unknown error'}`);
+  }
+  const sessionUri = res.headers.get('location');
+  if (!sessionUri) throw new Error('Resumable init failed: no session URI returned');
+  return sessionUri;
+}
+
+// Sesi resumable membawa izinnya sendiri (upload_id), jadi potongan tidak perlu
+// header Authorization — sekaligus aman untuk unggahan panjang yang melewati
+// masa berlaku token akses.
+function receivedFrom(res, start, end) {
+  // Drive membalas "Range: bytes=0-<byteTerakhir>"; tanpa header itu belum ada byte masuk.
+  const m = String(res.headers.get('range') || '').match(/^bytes=\d+-(\d+)$/);
+  return m ? Number(m[1]) + 1 : end + 1;
+}
+
+export async function uploadResumableChunk(sessionUri, buffer, start, total, mimeType) {
+  const end = start + buffer.byteLength - 1;
+  const res = await fetch(sessionUri, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': mimeType || 'application/octet-stream',
+      'Content-Length': String(buffer.byteLength),
+      'Content-Range': `bytes ${start}-${end}/${total}`
+    },
+    body: buffer
+  });
+  if (res.status === 308) return { done: false, received: receivedFrom(res, start, end), status: 308 };
+  if (res.status === 404) return { done: false, expired: true, received: start, status: 404 };
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(`Chunk upload failed: ${res.status} - ${errBody.error?.message || 'unknown error'}`);
+  }
+  return { done: true, received: total, file: await res.json() };
+}
+
+// Tanya Drive sudah sampai offset berapa — untuk melanjutkan unggahan yang putus.
+export async function resumableUploadOffset(sessionUri, total) {
+  const res = await fetch(sessionUri, {
+    method: 'PUT',
+    headers: { 'Content-Range': `bytes */${total}`, 'Content-Length': '0' }
+  });
+  if (res.status === 308) return { received: receivedFrom(res, 0, -1), done: false };
+  if (res.status === 404) return { expired: true, received: 0, done: false };
+  if (!res.ok) throw new Error(`Resumable status failed: ${res.status}`);
+  return { received: total, done: true, file: await res.json() };
+}
+
 // Overwrite an existing file's bytes (used by the text editor).
 export async function updateFileContent(env, db, accountId, fileId, fileBuffer, mimeType) {
   const headers = await getAuthHeaders(env, db, accountId);

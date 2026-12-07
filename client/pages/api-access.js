@@ -507,6 +507,8 @@ aws --endpoint-url ${base} s3 cp file.zip s3://udrive/</pre>
       <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
         <h3 class="text-sm font-semibold mb-2">Catatan</h3>
         <ul class="text-xs text-gray-600 dark:text-gray-400 space-y-1 list-disc pl-4">
+          <li>Complete tidak lagi menyatukan bagian di memori: tiap bagian di-append ke satu sesi resumable Drive, jadi file besar aman dari segi RAM server.</li>
+          <li>Unggahan dari web UI (file &ge; 8 MB) otomatis dipecah 8 MB per request lewat <code>/api/files/upload/init</code> + <code>/api/files/upload/chunk</code>, jadi batas 100 MB juga tidak berlaku di sana.</li>
           <li><strong>Batas Cloudflare: 100 MB per request</strong> (Free/Pro/Business; Enterprise bisa 500 MB) dan origin timeout ~100 detik (Error 524). Karena itu file di atas ~90 MB wajib lewat multipart, dan tiap bagian harus di bawah batas itu.</li>
           <li>Setelan rclone yang aman di balik Cloudflare: <code>--s3-upload-cutoff 50M --s3-chunk-size 25M --transfers 1</code>. Bagian lebih kecil = tiap request selesai jauh di bawah 100 detik.</li>
           <li>File besar diunggah sebagai multipart (bagian ditampung di server lalu disatukan saat Complete); ini yang melewati batas body Cloudflare.</li>
