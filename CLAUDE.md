@@ -63,7 +63,7 @@ Production: access via `localhost:3000`.
 - `client/pages/activity.js` — Activity log viewer with filters
 - `client/pages/logs.js` — System log viewer with filters
 - `client/pages/transfer.js` — Transfer page: full list of uploads/downloads/transfers with controls
-- `client/pages/api-access.js` — API key management: keys tab + settings tab
+- `client/pages/api-access.js` — halaman API Access, 5 tab: API Keys, Settings, Endpoints (docs REST + isi cURL), S3 (bucket/auth/contoh rclone & aws cli + daftar endpoint S3), Test (penguji request)
 - `client/pages/share-public.js` — Halaman publik `/link/<token>` (share link per file)
 - `client/pages/login.js` — Login form
 - `client/pages/setup.js` — First-run wizard

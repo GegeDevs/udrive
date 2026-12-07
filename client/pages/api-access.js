@@ -22,11 +22,12 @@ export function renderApiAccessPage() {
     <div class="p-3 md:p-6">
       <div class="sticky top-0 z-10 bg-white dark:bg-gray-900 pb-4">
         <h2 class="text-xl md:text-2xl font-semibold mb-4">API Access</h2>
-        <div class="flex gap-1 border-b border-gray-200 dark:border-gray-700">
-          <button class="tab-btn px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'keys' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}" data-tab="keys">API Keys</button>
-          <button class="tab-btn px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'settings' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}" data-tab="settings">Settings</button>
-          <button class="tab-btn px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'docs' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}" data-tab="docs">Endpoints</button>
-          <button class="tab-btn px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'test' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}" data-tab="test">Test</button>
+        <div class="flex gap-1 border-b border-gray-200 dark:border-gray-700 overflow-x-auto">
+          <button class="tab-btn shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'keys' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}" data-tab="keys">API Keys</button>
+          <button class="tab-btn shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'settings' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}" data-tab="settings">Settings</button>
+          <button class="tab-btn shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'docs' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}" data-tab="docs">Endpoints</button>
+          <button class="tab-btn shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 's3' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}" data-tab="s3">S3</button>
+          <button class="tab-btn shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'test' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}" data-tab="test">Test</button>
         </div>
       </div>
       <div id="api-tab-content"></div>
@@ -43,6 +44,7 @@ export function renderApiAccessPage() {
   if (activeTab === 'keys') renderKeysTab();
   else if (activeTab === 'settings') renderSettingsTab();
   else if (activeTab === 'docs') renderDocsTab();
+  else if (activeTab === 's3') renderS3Tab();
   else renderTestTab();
 }
 
@@ -400,13 +402,6 @@ function renderDocsTab() {
         <h3 class="text-sm font-semibold mb-2">Rate Limiting</h3>
         <p class="text-xs text-gray-600 dark:text-gray-400">Responses include rate limit headers: <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>, <code>X-RateLimit-Reset</code>. Exceeding the limit returns <code>429 Too Many Requests</code>.</p>
       </div>
-      <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
-        <h3 class="text-sm font-semibold mb-2">S3</h3>
-        <p class="text-xs text-gray-600 dark:text-gray-400">Path-style S3 di <code>/s3</code>. Bucket tunggal <code>udrive</code> = Shared Folder; key = path file. Pakai API key sebagai <code>access_key_id</code>, <code>secret_access_key</code> diisi apa saja (kunci server hanya menyimpan hash).</p>
-        <pre class="text-[11px] bg-gray-200 dark:bg-gray-700 rounded p-2 mt-2 overflow-x-auto">rclone config create udrive s3 provider Other endpoint ${location.origin}/s3 force_path_style true v2_auth false access_key_id udrive_... secret_access_key x
-rclone ls udrive:udrive
-aws --endpoint-url ${location.origin}/s3 s3 ls s3://udrive/</pre>
-      </div>
       ${API_DOCS.map(group => `
         <div>
           <h3 class="text-lg font-semibold mb-3">${group.group}</h3>
@@ -467,6 +462,72 @@ aws --endpoint-url ${location.origin}/s3 s3 ls s3://udrive/</pre>
       navigator.clipboard.writeText(curl).then(() => showToast('cURL copied', 'success'));
     });
   });
+}
+
+const S3_ENDPOINTS = [
+  { method: 'GET', path: '/s3', desc: 'ListBuckets (satu bucket: udrive)', perm: '—' },
+  { method: 'GET', path: '/s3/udrive?list-type=2', desc: 'ListObjectsV2 (prefix, delimiter, max-keys)', perm: 'api:files:read' },
+  { method: 'PUT', path: '/s3/udrive/<key>', desc: 'Upload objek (folder dibuat otomatis)', perm: 'api:files:upload' },
+  { method: 'GET', path: '/s3/udrive/<key>', desc: 'Download objek (mendukung Range)', perm: 'api:files:download' },
+  { method: 'HEAD', path: '/s3/udrive/<key>', desc: 'Metadata objek (Content-Length, ETag)', perm: 'api:files:read' },
+  { method: 'DELETE', path: '/s3/udrive/<key>', desc: 'Hapus objek (selalu 204, idempoten)', perm: 'api:files:write' },
+  { method: 'POST', path: '/s3/udrive/<key>?uploads', desc: 'Mulai multipart upload', perm: 'api:files:upload' },
+  { method: 'PUT', path: '/s3/udrive/<key>?partNumber=N&uploadId=…', desc: 'Unggah bagian multipart', perm: 'api:files:upload' },
+  { method: 'POST', path: '/s3/udrive/<key>?uploadId=…', desc: 'Selesaikan multipart upload', perm: 'api:files:upload' },
+  { method: 'DELETE', path: '/s3/udrive/<key>?uploadId=…', desc: 'Batalkan multipart upload', perm: 'api:files:write' }
+];
+
+function renderS3Tab() {
+  const container = document.getElementById('api-tab-content');
+  const base = `${location.origin}/s3`;
+
+  container.innerHTML = `
+    <div class="mt-4 space-y-6">
+      <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
+        <h3 class="text-sm font-semibold mb-2">Bucket &amp; Key</h3>
+        <p class="text-xs text-gray-600 dark:text-gray-400">S3 path-style di <code>${base}</code>. Bucket tunggal <code>udrive</code> = Shared Folder; key = path file di dalamnya, jadi folder Drive = prefix S3 dan bisa dibaca dari WebDAV maupun sebaliknya.</p>
+      </div>
+
+      <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
+        <h3 class="text-sm font-semibold mb-2">Authentication</h3>
+        <p class="text-xs text-gray-600 dark:text-gray-400 mb-2">Pakai API key sebagai <code>access_key_id</code>. <code>secret_access_key</code> diisi apa saja: server hanya menyimpan hash kunci, jadi tanda tangan SigV4 tidak diverifikasi — sama seperti <code>Bearer</code> di REST API. Wajib HTTPS.</p>
+        <p class="text-xs text-gray-600 dark:text-gray-400">Izin mengikuti kunci: <code>api:files:read</code>, <code>api:files:upload</code>, <code>api:files:download</code>, <code>api:files:write</code>.</p>
+      </div>
+
+      <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
+        <h3 class="text-sm font-semibold mb-2">Konfigurasi</h3>
+        <pre class="text-[11px] bg-gray-200 dark:bg-gray-700 rounded p-2 overflow-x-auto">rclone config create udrive s3 provider Other endpoint ${base} force_path_style true v2_auth false access_key_id udrive_... secret_access_key x
+rclone ls udrive:udrive
+rclone copy ./folder udrive:udrive/backup
+
+aws --endpoint-url ${base} s3 ls s3://udrive/
+aws --endpoint-url ${base} s3 cp file.zip s3://udrive/</pre>
+      </div>
+
+      <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
+        <h3 class="text-sm font-semibold mb-2">Catatan</h3>
+        <ul class="text-xs text-gray-600 dark:text-gray-400 space-y-1 list-disc pl-4">
+          <li>File besar diunggah sebagai multipart (bagian ditampung di server lalu disatukan saat Complete); ini yang melewati batas body Cloudflare.</li>
+          <li>Hapus objek memindahkannya ke Trash, bukan hapus permanen — sama seperti file lain di UDrive.</li>
+          <li>Upload disebar ke akun yang punya sisa ruang; bucket hanya ada satu dan CreateBucket tidak membuat apa pun.</li>
+        </ul>
+      </div>
+
+      <div>
+        <h3 class="text-lg font-semibold mb-3">Endpoints</h3>
+        <div class="space-y-3">
+          ${S3_ENDPOINTS.map(ep => `
+            <div class="border border-gray-200 dark:border-gray-700 rounded-lg flex flex-wrap items-center gap-3 px-4 py-3 bg-gray-50 dark:bg-gray-800">
+              <span class="px-2 py-0.5 text-[10px] font-bold rounded ${getMethodColor(ep.method)}">${ep.method}</span>
+              <code class="text-xs flex-1 min-w-0 [overflow-wrap:anywhere]">${ep.path}</code>
+              <span class="text-xs text-gray-500 dark:text-gray-400">${ep.desc}</span>
+              <span class="text-[10px] text-gray-400 dark:text-gray-500">${ep.perm}</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function renderTestTab() {
