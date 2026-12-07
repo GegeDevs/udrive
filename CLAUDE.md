@@ -38,6 +38,7 @@ Production: access via `localhost:3000`.
 - `src/routes/auth.js` — Google OAuth2 flow + callback, auto-shares folder, assigns card colors
 - `src/routes/files.js` — File CRUD with per-action permission checks, trash/restore, thumbnail proxy, video range requests, transfer ownership, download tokens. Unggahan bertahap (resumable): `POST /api/files/upload/init` + `PUT /api/files/upload/chunk?uploadId=&offset=` + `GET /api/files/upload/status?uploadId=` — potongan di-append ke satu sesi Drive resumable, jadi batas body Cloudflare 100 MB tidak berlaku di jalur ini (sesi disimpan di memori proses, hilang saat restart)
 - `src/routes/accounts.js` — Account management, card colors, rclone import/export
+- `src/routes/share-links.js` — Share link per file/folder: publik (info, children, download, preview, edit teks, unggah) + admin CRUD. Unggah folder punya jalur bertahap (`POST /:token/upload/init`, `PUT /:token/upload/chunk`, `GET /:token/upload/status`) memakai sesi Drive resumable yang terikat token; izin `upload`, sandi (`?pw=`/`x-share-password`) dan `expires_at` dicek di setiap request
 - `src/routes/settings.js` — Key-value settings, keep-alive trigger, database export/import
 - `src/routes/users.js` — Users: setup, login/logout, `/me`, `GET /` (subpohon), `POST /` (hanya Tier 1; akun baru = Master Tier 2 di bawahnya), `DELETE /:id` (Tier 1 & induk berisi anak/drive ditolak), ganti sandi, ganti username (`PATCH /:id/username`), disable/enable (`PATCH /:id/status` — disable cabut sesi; login user disabled ditolak 403; tidak boleh disable diri sendiri/Tier 1), fitur per akun Tier 2 (`PUT /:id/features`)
 - `src/routes/activity.js` — Activity log listing with filters
@@ -64,7 +65,7 @@ Production: access via `localhost:3000`.
 - `client/pages/logs.js` — System log viewer with filters
 - `client/pages/transfer.js` — Transfer page: full list of uploads/downloads/transfers with controls
 - `client/pages/api-access.js` — halaman API Access, 5 tab: API Keys, Settings, Endpoints (docs REST + isi cURL), S3 (bucket/auth/contoh rclone & aws cli + daftar endpoint S3), Test (penguji request)
-- `client/pages/share-public.js` — Halaman publik `/link/<token>` (share link per file)
+- `client/pages/share-public.js` — Halaman publik `/link/<token>` (share link per file). Unggah ke folder share: file < 8 MB satu request ke `POST /link/<token>/upload`, file ≥ 8 MB dipecah klien lewat `POST /link/<token>/upload/init` + `PUT /link/<token>/upload/chunk` + `GET /link/<token>/upload/status` (sesi terikat token link; sandi/izin dicek tiap request)
 - `client/pages/login.js` — Login form
 - `client/pages/setup.js` — First-run wizard
 - `client/components/sidebar.js` — Nav filtered by hasPageAccess, storage bar/donut, transfer summary, collapsed mode

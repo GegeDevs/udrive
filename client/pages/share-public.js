@@ -141,11 +141,17 @@ function renderLinkLoaded(container, token, info, pw = null) {
       e.preventDefault();
       const f = panel.querySelector('#lnk-up-file').files[0];
       if (!f) return;
-      const fd = new FormData();
-      fd.append('file', f);
       const msg = panel.querySelector('#lnk-up-msg');
       msg.textContent = 'Uploading...';
       try {
+        // File besar dipecah supaya tiap request tetap di bawah batas Cloudflare.
+        if (f.size >= CHUNK_UPLOAD_MIN) {
+          await uploadFileChunked(token, q, f, (pct) => { msg.textContent = `Uploading... ${pct}%`; });
+          msg.textContent = 'Uploaded';
+          return;
+        }
+        const fd = new FormData();
+        fd.append('file', f);
         const res = await fetch(`/link/${token}/upload${q}`, { method: 'POST', body: fd });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Upload failed');
@@ -155,6 +161,36 @@ function renderLinkLoaded(container, token, info, pw = null) {
       }
     });
   });
+}
+
+const CHUNK_UPLOAD_MIN = 8 * 1024 * 1024;
+
+async function uploadFileChunked(token, q, file, onProgress) {
+  const init = await fetch(`/link/${token}/upload/init${q}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: file.name, type: file.type, size: file.size })
+  });
+  const meta = await init.json().catch(() => ({}));
+  if (!init.ok) throw new Error(meta.error || `Upload failed: ${init.status}`);
+
+  const { uploadId, chunkSize } = meta;
+  const sep = q ? '&' : '?';
+  let offset = 0;
+  while (offset < file.size) {
+    const end = Math.min(offset + chunkSize, file.size);
+    const res = await fetch(`/link/${token}/upload/chunk${q}${sep}uploadId=${encodeURIComponent(uploadId)}&offset=${offset}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file.slice(offset, end)
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Upload failed: ${res.status}`);
+    if (body.id) { onProgress(100); return body; }
+    offset = typeof body.received === 'number' ? body.received : end;
+    onProgress(Math.round((offset / file.size) * 100));
+  }
+  throw new Error('Upload incomplete');
 }
 
 function renderLinkChildren(panel, token, pw, items, perms) {

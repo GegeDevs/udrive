@@ -6,6 +6,7 @@ import { getSharedFolderId as sharedFolderId } from '../services/shared-folder.j
 import { logActivity, logSystem } from '../services/logger.js';
 import { mapWithConcurrency, getConcurrencyLimit } from '../services/concurrency.js';
 import * as drive from '../services/google-drive.js';
+import { CHUNK_SIZE, createUploadSession, takeUploadSession, dropUploadSession } from '../services/upload-sessions.js';
 import { registerJobHandler, enqueueJob, JobCancelled } from '../services/job-queue.js';
 
 const files = new Hono();
@@ -496,19 +497,9 @@ async function resolveUploadTarget(c, user, folderId, size) {
 // File besar dipecah klien jadi potongan; tiap potongan satu request, jadi batas
 // body Cloudflare (100 MB) dan timeout ~100 detik tidak lagi jadi masalah, dan
 // server tidak pernah menahan seluruh file di memori.
-const CHUNK_SIZE = 8 * 1024 * 1024; // kelipatan 256 KB yang diminta Drive
-const UPLOAD_SESSION_TTL = 6 * 60 * 60 * 1000;
-// shortcut: sesi disimpan di memori proses — hilang saat restart dan tidak
-// dibagi antar proses; klien mengulang dari awal kalau itu terjadi.
-const uploadSessions = new Map();
-
-function takeUploadSession(c, user) {
-  const session = uploadSessions.get(c.req.query('uploadId'));
+function takeOwnSession(c, user) {
+  const session = takeUploadSession(c.req.query('uploadId'));
   if (!session || session.userId !== user.id) return { error: { status: 404, message: 'Upload session not found' } };
-  if (Date.now() - session.startedAt > UPLOAD_SESSION_TTL) {
-    uploadSessions.delete(c.req.query('uploadId'));
-    return { error: { status: 404, message: 'Upload session expired' } };
-  }
   return { session };
 }
 
@@ -531,8 +522,7 @@ files.post('/upload/init', async (c) => {
   if (target.error) return c.json({ error: target.error.message }, target.error.status);
 
   const sessionUri = await drive.startResumableUpload(c.env, db, target.account.id, folderId, { name, type }, size);
-  const uploadId = crypto.randomUUID();
-  uploadSessions.set(uploadId, { sessionUri, accountId: target.account.id, userId: user.id, name, type, size, folderId, startedAt: Date.now() });
+  const uploadId = createUploadSession({ sessionUri, accountId: target.account.id, userId: user.id, name, type, size, folderId });
   return c.json({ uploadId, chunkSize: CHUNK_SIZE });
 });
 
@@ -543,7 +533,7 @@ files.put('/upload/chunk', async (c) => {
   err = requirePermission(c, user, 'drive:upload');
   if (err) return err;
 
-  const found = takeUploadSession(c, user);
+  const found = takeOwnSession(c, user);
   if (found.error) return c.json({ error: found.error.message }, found.error.status);
   const { session } = found;
 
@@ -556,7 +546,7 @@ files.put('/upload/chunk', async (c) => {
 
   const result = await drive.uploadResumableChunk(session.sessionUri, chunk, start, session.size, session.type);
   if (result.expired) {
-    uploadSessions.delete(c.req.query('uploadId'));
+    dropUploadSession(c.req.query('uploadId'));
     return c.json({ error: 'Upload session expired' }, 410);
   }
   if (!result.done) return c.json({ received: result.received });
@@ -569,7 +559,7 @@ files.put('/upload/chunk', async (c) => {
     .bind(result.file.id, session.accountId).run();
   const account = await db.prepare('SELECT email FROM accounts WHERE id = ?').bind(session.accountId).first();
   await logActivity(db, user.id, user.username, 'upload', `${session.name} (${account?.email || session.accountId})`);
-  uploadSessions.delete(c.req.query('uploadId'));
+  dropUploadSession(c.req.query('uploadId'));
   return c.json(result.file);
 });
 
@@ -581,15 +571,15 @@ files.get('/upload/status', async (c) => {
   err = requirePermission(c, user, 'drive:upload');
   if (err) return err;
 
-  const found = takeUploadSession(c, user);
+  const found = takeOwnSession(c, user);
   if (found.error) return c.json({ error: found.error.message }, found.error.status);
 
   const status = await drive.resumableUploadOffset(found.session.sessionUri, found.session.size);
   if (status.expired) {
-    uploadSessions.delete(c.req.query('uploadId'));
+    dropUploadSession(c.req.query('uploadId'));
     return c.json({ error: 'Upload session expired' }, 410);
   }
-  if (status.done) uploadSessions.delete(c.req.query('uploadId'));
+  if (status.done) dropUploadSession(c.req.query('uploadId'));
   return c.json({ received: status.received, done: status.done });
 });
 

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { requireAuth, scoped, createdFilter } from '../middleware/auth.js';
 import * as drive from '../services/google-drive.js';
 import { hashPassword, verifyPassword } from '../services/password.js';
+import { CHUNK_SIZE, createUploadSession, takeUploadSession, dropUploadSession } from '../services/upload-sessions.js';
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const ALLOWED_PERMS = ['read', 'download', 'upload', 'write'];
@@ -62,6 +63,11 @@ async function checkAccess(c, row) {
 async function inScope(env, db, row, fileId) {
   if (row.resource_type === 'file') return fileId === row.drive_file_id;
   return drive.isFolderInside(env, db, row.account_id, fileId, row.drive_file_id);
+}
+
+async function maxUploadMb(db) {
+  const maxSetting = await db.prepare("SELECT value FROM settings WHERE key = 'share_max_file_size_mb'").first();
+  return parseInt(maxSetting?.value) || 100;
 }
 
 function publicInfo(row) {
@@ -190,13 +196,88 @@ shareLinkPublic.post('/:token/upload', async (c) => {
   const folderId = formData.get('folderId') || row.drive_file_id;
   if (!(await inScope(c.env, db, row, folderId))) return c.json({ error: 'Folder is outside this share' }, 403);
 
-  const maxSetting = await db.prepare("SELECT value FROM settings WHERE key = 'share_max_file_size_mb'").first();
-  const maxMb = parseInt(maxSetting?.value) || 100;
+  const maxMb = await maxUploadMb(db);
   if (file.size > maxMb * 1024 * 1024) return c.json({ error: `File exceeds maximum size of ${maxMb}MB` }, 400);
 
   const buffer = new Uint8Array(await file.arrayBuffer());
   const created = await drive.uploadFile(c.env, db, row.account_id, folderId, buffer, { name: file.name, type: file.type || 'application/octet-stream' });
   return c.json({ id: created.id, name: created.name, mimeType: created.mimeType, size: created.size });
+});
+
+// Unggahan bertahap untuk folder share: file besar dipecah klien, potongan
+// di-append ke satu sesi Drive resumable. Sesi terikat token link, jadi link lain
+// tidak bisa memakai uploadId yang bocor.
+shareLinkPublic.post('/:token/upload/init', async (c) => {
+  const db = c.get('db');
+  const row = await getRow(db, c.req.param('token'));
+  if (!row) return c.json({ error: 'Share link not found' }, 404);
+  const denied = await checkAccess(c, row);
+  if (denied) return denied;
+  if (row.resource_type !== 'folder') return c.json({ error: 'Upload requires a folder share' }, 400);
+  if (!hasPerm(row, 'upload')) return c.json({ error: 'Upload permission disabled' }, 403);
+
+  const body = await c.req.json().catch(() => ({}));
+  const size = Number(body.size);
+  const folderId = body.folderId || row.drive_file_id;
+  if (!body.name || !Number.isFinite(size) || size <= 0) return c.json({ error: 'name and size are required' }, 400);
+  if (!(await inScope(c.env, db, row, folderId))) return c.json({ error: 'Folder is outside this share' }, 403);
+
+  const maxMb = await maxUploadMb(db);
+  if (size > maxMb * 1024 * 1024) return c.json({ error: `File exceeds maximum size of ${maxMb}MB` }, 400);
+
+  const sessionUri = await drive.startResumableUpload(c.env, db, row.account_id, folderId, { name: body.name, type: body.type }, size);
+  const uploadId = createUploadSession({ sessionUri, token: row.token, name: body.name, type: body.type, size });
+  return c.json({ uploadId, chunkSize: CHUNK_SIZE });
+});
+
+shareLinkPublic.put('/:token/upload/chunk', async (c) => {
+  const db = c.get('db');
+  const row = await getRow(db, c.req.param('token'));
+  if (!row) return c.json({ error: 'Share link not found' }, 404);
+  const denied = await checkAccess(c, row);
+  if (denied) return denied;
+  if (!hasPerm(row, 'upload')) return c.json({ error: 'Upload permission disabled' }, 403);
+
+  const uploadId = c.req.query('uploadId');
+  const session = takeUploadSession(uploadId);
+  if (!session || session.token !== row.token) return c.json({ error: 'Upload session not found' }, 404);
+
+  const start = Number(c.req.query('offset'));
+  if (!Number.isFinite(start) || start < 0) return c.json({ error: 'offset is required' }, 400);
+
+  const chunk = Buffer.from(await c.req.arrayBuffer());
+  if (!chunk.byteLength) return c.json({ error: 'Empty chunk' }, 400);
+  if (start + chunk.byteLength > session.size) return c.json({ error: 'Chunk exceeds declared size' }, 400);
+
+  const result = await drive.uploadResumableChunk(session.sessionUri, chunk, start, session.size, session.type);
+  if (result.expired) {
+    dropUploadSession(uploadId);
+    return c.json({ error: 'Upload session expired' }, 410);
+  }
+  if (!result.done) return c.json({ received: result.received });
+
+  dropUploadSession(uploadId);
+  return c.json({ id: result.file.id, name: result.file.name, mimeType: result.file.mimeType, size: result.file.size });
+});
+
+shareLinkPublic.get('/:token/upload/status', async (c) => {
+  const db = c.get('db');
+  const row = await getRow(db, c.req.param('token'));
+  if (!row) return c.json({ error: 'Share link not found' }, 404);
+  const denied = await checkAccess(c, row);
+  if (denied) return denied;
+
+  const uploadId = c.req.query('uploadId');
+  const session = takeUploadSession(uploadId);
+  if (!session || session.token !== row.token) return c.json({ error: 'Upload session not found' }, 404);
+
+  const status = await drive.resumableUploadOffset(session.sessionUri, session.size);
+  if (status.expired) {
+    dropUploadSession(uploadId);
+    return c.json({ error: 'Upload session expired' }, 410);
+  }
+  if (status.done) dropUploadSession(uploadId);
+  return c.json({ received: status.received, done: status.done });
 });
 
 // ---------- Admin ----------
