@@ -50,6 +50,20 @@ export function getAllTransfers() {
 
 // Upload
 export function addToUploadQueue(file, folderId) {
+  // Nama + ukuran sama dengan unggahan yang tertunda (dijeda atau terputus) di
+  // folder yang sama = lanjutkan sesi Drive-nya, bukan mulai unggahan kedua.
+  const pending = uploadQueue.find(
+    (i) => i.status === 'paused' && (i.file?.name || i.name) === file.name && (i.file?.size || i.size) === file.size && (i.folderId || null) === (folderId || null)
+  );
+  if (pending) {
+    pending.file = file;
+    pending.status = 'waiting';
+    renderPanel(true);
+    notifyChange();
+    processUploadQueue();
+    return pending;
+  }
+
   const item = { id: Date.now() + Math.random(), file, folderId, type: 'upload', status: 'waiting', progress: 0, speed: 0, error: null };
   uploadQueue.push(item);
   saveState();
